@@ -2,11 +2,14 @@ package tripwire
 
 import (
 	"errors"
+	"io/fs"
 	"math"
 	"path/filepath"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/fsnotify/fsnotify"
 )
 
 func testTree(roots ...string) *tree {
@@ -199,5 +202,19 @@ func TestConfigResolveClampsNegativeAndOverflow(t *testing.T) {
 	}
 	if got := huge.Backoff.next(huge.Backoff.Initial); got != huge.Backoff.Max {
 		t.Errorf("Backoff.next overflowed: got %v, want %v", got, huge.Backoff.Max)
+	}
+}
+
+func TestWalkRootFollowSymlinksFailsWhenRootMissing(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing")
+	tr := newTree([]string{missing}, Config[string]{FollowSymlinks: true}.resolve())
+	fsw, err := fsnotify.NewWatcher()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = fsw.Close() }()
+
+	if walkErr := tr.walkRoot(t.Context(), fsw, 0); !errors.Is(walkErr, fs.ErrNotExist) {
+		t.Fatalf("walkRoot on missing root with FollowSymlinks = %v, want ErrNotExist", walkErr)
 	}
 }

@@ -274,8 +274,17 @@ func (t *tree) walk(ctx context.Context, fsw *fsnotify.Watcher, start frame, emi
 		f := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 
-		if t.follow && t.seen(visited, f.dir) {
-			continue
+		if t.follow {
+			already, err := t.seen(visited, f.dir)
+			if err != nil {
+				if f.depth == 0 {
+					return err
+				}
+				continue
+			}
+			if already {
+				continue
+			}
 		}
 		if f.link {
 			t.alias(f.dir, f.logical)
@@ -355,16 +364,16 @@ func (t *tree) child(parent frame, entry fs.DirEntry, leaf bool, emit emitFunc) 
 
 // seen records the directory's identity and reports whether it was already
 // walked, which breaks symlink cycles.
-func (t *tree) seen(visited map[fileID]struct{}, path string) bool {
+func (t *tree) seen(visited map[fileID]struct{}, path string) (bool, error) {
 	id, err := identify(path)
 	if err != nil {
-		return true
+		return false, err
 	}
 	if _, ok := visited[id]; ok {
-		return true
+		return true, nil
 	}
 	visited[id] = struct{}{}
-	return false
+	return false, nil
 }
 
 func (t *tree) watch(ctx context.Context, fsw *fsnotify.Watcher, path string) {
