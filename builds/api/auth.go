@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	ref "github.com/distribution/reference"
+	"github.com/docker/cli/cli/config/configfile"
 	"github.com/moby/moby/api/pkg/authconfig"
 	dockerregistry "github.com/moby/moby/api/types/registry"
 
@@ -28,13 +29,19 @@ func lookupRegistryAuth(authConfigs map[string]dockerregistry.AuthConfig, host s
 			return cfg, true
 		}
 	}
+	normalized := registry.Normalize(host)
+	if normalized == "" {
+		return dockerregistry.AuthConfig{}, false
+	}
+	for key, cfg := range authConfigs {
+		if registry.Normalize(key) == normalized {
+			return cfg, true
+		}
+	}
 	return dockerregistry.AuthConfig{}, false
 }
 
-func registryAuthHeaderForImage(authConfigs map[string]dockerregistry.AuthConfig, imageRef string) (string, error) {
-	if len(authConfigs) == 0 {
-		return "", nil
-	}
+func registryAuthHeaderForImage(authConfigs map[string]dockerregistry.AuthConfig, dockerConfig *configfile.ConfigFile, imageRef string) (string, error) {
 	named, err := ref.ParseNormalizedNamed(imageRef)
 	if err != nil {
 		return "", err
@@ -42,6 +49,23 @@ func registryAuthHeaderForImage(authConfigs map[string]dockerregistry.AuthConfig
 	registryHost := kit.Ternary(ref.Domain(named) == "docker.io", "index.docker.io", ref.Domain(named))
 
 	cfg, ok := lookupRegistryAuth(authConfigs, registryHost)
+	if !ok && dockerConfig != nil {
+		defaultCfg, cfgErr := dockerConfig.GetAuthConfig(registryHost)
+		if cfgErr != nil {
+			return "", cfgErr
+		}
+		if defaultCfg.Username != "" || defaultCfg.Password != "" || defaultCfg.Auth != "" || defaultCfg.IdentityToken != "" || defaultCfg.RegistryToken != "" {
+			cfg = dockerregistry.AuthConfig{
+				Username:      defaultCfg.Username,
+				Password:      defaultCfg.Password,
+				Auth:          defaultCfg.Auth,
+				ServerAddress: defaultCfg.ServerAddress,
+				IdentityToken: defaultCfg.IdentityToken,
+				RegistryToken: defaultCfg.RegistryToken,
+			}
+			ok = true
+		}
+	}
 	if !ok {
 		return "", nil
 	}

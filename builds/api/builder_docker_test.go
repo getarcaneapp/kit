@@ -625,3 +625,51 @@ func TestBuildWithDocker_KeepsStagedDockerfileWhenDockerignoreMatchesPattern(t *
 	assert.Contains(t, names, "app.txt")
 	assert.NotContains(t, names, "ignored.txt")
 }
+
+func TestLookupRegistryAuth_NormalizesURLKeys(t *testing.T) {
+	authConfigs := map[string]dockerregistry.AuthConfig{
+		"https://index.docker.io/v1/": {Username: "hub-user", Password: "hub-password"},
+		"https://GHCR.IO/":            {Username: "gh-user", Password: "gh-token"},
+	}
+
+	hubCfg, ok := lookupRegistryAuth(authConfigs, "docker.io")
+	require.True(t, ok)
+	assert.Equal(t, "hub-user", hubCfg.Username)
+
+	ghCfg, ok := lookupRegistryAuth(authConfigs, "ghcr.io")
+	require.True(t, ok)
+	assert.Equal(t, "gh-user", ghCfg.Username)
+}
+
+func TestPushDockerImages_FallsBackToDockerConfig(t *testing.T) {
+	dockerConfigDir := t.TempDir()
+	t.Setenv("DOCKER_CONFIG", dockerConfigDir)
+	require.NoError(t, os.WriteFile(
+		filepath.Join(dockerConfigDir, "config.json"),
+		[]byte(`{"auths":{"registry.example.com":{"auth":"dXNlcjp0b2tlbg=="}}}`),
+		0o600,
+	))
+
+	authHeaderCh := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/push") {
+			http.NotFound(w, r)
+			return
+		}
+		authHeaderCh <- r.Header.Get("X-Registry-Auth")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, "{\"status\":\"pushed\"}\n")
+	}))
+	t.Cleanup(server.Close)
+
+	dockerClient, err := dockerclient.New(
+		dockerclient.WithHost("tcp://"+server.Listener.Addr().String()),
+		dockerclient.WithAPIVersion("1.54"),
+	)
+	require.NoError(t, err)
+	defer func() { _ = dockerClient.Close() }()
+
+	service := &Service{}
+	require.NoError(t, service.pushDockerImages(t.Context(), dockerClient, []string{"registry.example.com/app:latest"}, io.Discard))
+	assert.NotEmpty(t, <-authHeaderCh)
+}

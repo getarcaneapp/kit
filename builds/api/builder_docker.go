@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/containerd/platforms"
+	"github.com/docker/cli/cli/config"
 	"github.com/docker/go-units"
 	"github.com/moby/buildkit/session"
 	"github.com/moby/go-archive"
@@ -365,13 +366,14 @@ func (b *Service) pushDockerImages(
 	progressWriter io.Writer,
 ) error {
 	authConfigs := b.loadRegistryAuthConfigs(ctx, progressWriter, "push")
+	dockerConfig, _ := config.Load(strings.TrimSpace(os.Getenv(config.EnvOverrideConfigDir)))
 	for _, tag := range tags {
 		if strings.TrimSpace(tag) == "" {
 			continue
 		}
 		pushResp, pushErr := dockerClient.ImagePush(ctx, tag, dockerclient.ImagePushOptions{
 			RegistryAuth: func() string {
-				authHeader, authErr := registryAuthHeaderForImage(authConfigs, tag)
+				authHeader, authErr := registryAuthHeaderForImage(authConfigs, dockerConfig, tag)
 				if authErr != nil {
 					_, _ = fmt.Fprintln(progressWriter, "registry auth unavailable for "+tag)
 					return ""
