@@ -30,7 +30,6 @@ type (
 		dockerClientProvider types.DockerClientProvider
 		registryAuthProvider types.RegistryAuthProvider
 		logger               *slog.Logger
-		providers            map[string]buildProvider
 	}
 )
 
@@ -52,9 +51,6 @@ func NewService(cfg Config) (*Service, error) {
 		dockerClientProvider: cfg.DockerClientProvider,
 		registryAuthProvider: cfg.RegistryAuthProvider,
 		logger:               cmp.Or(cfg.Logger, slog.Default()),
-		providers: map[string]buildProvider{
-			"depot": &depotBuildKitProvider{settings: cfg.SettingsProvider},
-		},
 	}, nil
 }
 
@@ -65,8 +61,7 @@ func (b *Service) BuildImage(ctx context.Context, req types.BuildRequest, progre
 
 	settings := b.settings.BuildSettings()
 	providerName := cmp.Or(strings.ToLower(strings.TrimSpace(req.Provider)), strings.ToLower(strings.TrimSpace(settings.BuildProvider)), "local")
-	provider, known := b.providers[providerName]
-	if providerName != "local" && !known {
+	if providerName != "local" && providerName != "depot" {
 		return nil, fmt.Errorf("unknown build provider: %s", providerName)
 	}
 
@@ -128,7 +123,7 @@ func (b *Service) BuildImage(ctx context.Context, req types.BuildRequest, progre
 		})
 	}
 
-	providerSession, err := provider.NewSession(buildCtx, req)
+	providerSession, err := buildSvc.newDepotSession(buildCtx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +140,6 @@ func (b *Service) withCachedRegistryAuth() *Service {
 		dockerClientProvider: b.dockerClientProvider,
 		registryAuthProvider: cacheRegistryAuthProvider(b.registryAuthProvider),
 		logger:               b.logger,
-		providers:            b.providers,
 	}
 }
 

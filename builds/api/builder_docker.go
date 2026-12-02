@@ -89,10 +89,10 @@ func parseUlimits(values map[string]string) ([]*dockercontainer.Ulimit, error) {
 }
 
 func prepareBuildFilesystemInput(req types.BuildRequest) (buildFilesystemInput, error) {
-	contextDir := filepath.Clean(req.ContextDir)
-	if contextDir == "" {
+	if strings.TrimSpace(req.ContextDir) == "" {
 		return buildFilesystemInput{}, &types.BuildContextDirRequiredError{}
 	}
+	contextDir := filepath.Clean(req.ContextDir)
 
 	if strings.TrimSpace(req.DockerfileInline) != "" {
 		return buildFilesystemInput{
@@ -137,22 +137,22 @@ func prepareBuildFilesystemInput(req types.BuildRequest) (buildFilesystemInput, 
 	}, nil
 }
 
-func prepareDockerBuildInput(req types.BuildRequest) (dockerBuildInput, bool, error) {
+func prepareDockerBuildInput(req types.BuildRequest) (dockerBuildInput, error) {
 	fsInput, err := prepareBuildFilesystemInput(req)
 	if err != nil {
-		return dockerBuildInput{}, false, err
+		return dockerBuildInput{}, err
 	}
 	return prepareDockerBuildInputWithFS(req, fsInput)
 }
 
-func prepareDockerBuildInputWithFS(req types.BuildRequest, fsInput buildFilesystemInput) (dockerBuildInput, bool, error) {
+func prepareDockerBuildInputWithFS(req types.BuildRequest, fsInput buildFilesystemInput) (dockerBuildInput, error) {
 	if len(req.Platforms) > 1 {
-		return dockerBuildInput{}, true, &types.DockerBuildMultiPlatformUnsupportedError{}
+		return dockerBuildInput{}, &types.DockerBuildMultiPlatformUnsupportedError{}
 	}
 
 	ulimits, err := parseUlimits(req.Ulimits)
 	if err != nil {
-		return dockerBuildInput{}, false, err
+		return dockerBuildInput{}, err
 	}
 
 	buildArgs := map[string]*string{}
@@ -181,7 +181,7 @@ func prepareDockerBuildInputWithFS(req types.BuildRequest, fsInput buildFilesyst
 		shmSize:     req.ShmSize,
 		ulimits:     ulimits,
 		extraHosts:  kit.Ternary(len(extraHosts) == 0, nil, extraHosts),
-	}, false, nil
+	}, nil
 }
 
 func readStagedDockerfile(input buildFilesystemInput) (string, []byte, os.FileMode, error) {
@@ -379,7 +379,7 @@ func (b *Service) buildWithDocker(ctx context.Context, req types.BuildRequest, f
 		return nil, fmt.Errorf("failed to connect to Docker: %w", err)
 	}
 
-	input, _, err := prepareDockerBuildInputWithFS(req, fsInput)
+	input, err := prepareDockerBuildInputWithFS(req, fsInput)
 	if err != nil {
 		return nil, err
 	}

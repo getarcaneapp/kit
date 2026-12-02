@@ -22,25 +22,12 @@ type (
 		Client *client.Client
 		Close  func(buildErr error) error
 	}
-
-	buildProvider interface {
-		Name() string
-		NewSession(ctx context.Context, req types.BuildRequest) (*buildSession, error)
-	}
-
-	depotBuildKitProvider struct {
-		settings types.SettingsProvider
-	}
 )
 
 const depotFinishTimeout = 15 * time.Second
 
-func (p *depotBuildKitProvider) Name() string {
-	return "depot"
-}
-
-func (p *depotBuildKitProvider) NewSession(ctx context.Context, req types.BuildRequest) (*buildSession, error) {
-	settings := p.settings.BuildSettings()
+func (b *Service) newDepotSession(ctx context.Context, req types.BuildRequest) (*buildSession, error) {
+	settings := b.settings.BuildSettings()
 	projectID := strings.TrimSpace(settings.DepotProjectID)
 	token := strings.TrimSpace(settings.DepotToken)
 	if projectID == "" || token == "" {

@@ -69,9 +69,8 @@ func TestPrepareDockerBuildInput_RejectsMultiPlatform(t *testing.T) {
 		Platforms:  []string{"linux/amd64", "linux/arm64"},
 	}
 
-	_, reportProgress, err := prepareDockerBuildInput(req)
+	_, err := prepareDockerBuildInput(req)
 	require.Error(t, err)
-	assert.True(t, reportProgress)
 	assert.Contains(t, err.Error(), "does not support multi-platform builds")
 }
 
@@ -83,7 +82,7 @@ func TestBuildDockerImageOptions_UsesBuildkitAndIncludesAuthConfigs(t *testing.T
 		Tags:       []string{"ghcr.io/getarcaneapp/arcane:test"},
 		Platforms:  []string{"linux/amd64"},
 	}
-	input, _, err := prepareDockerBuildInput(req)
+	input, err := prepareDockerBuildInput(req)
 	require.NoError(t, err)
 
 	authConfigs := map[string]dockerregistry.AuthConfig{
@@ -111,7 +110,7 @@ func TestBuildDockerImageOptions_EmptyAuthConfigsBecomesNil(t *testing.T) {
 		Dockerfile: "Dockerfile",
 		Tags:       []string{"ghcr.io/getarcaneapp/arcane:test"},
 	}
-	input, _, err := prepareDockerBuildInput(req)
+	input, err := prepareDockerBuildInput(req)
 	require.NoError(t, err)
 
 	buildOpts, err := buildDockerImageOptions(req, input, "Dockerfile", map[string]dockerregistry.AuthConfig{})
@@ -351,9 +350,8 @@ func TestOpenDockerBuildContext_StagesInlineDockerfile(t *testing.T) {
 		DockerfileInline: "FROM alpine:3.20\nCOPY app.txt /app.txt\n",
 	}
 
-	input, reportProgress, err := prepareDockerBuildInput(req)
+	input, err := prepareDockerBuildInput(req)
 	require.NoError(t, err)
-	assert.False(t, reportProgress)
 
 	buildContext, dockerfileForBuild, err := openDockerBuildContext(input.buildFilesystemInput)
 	require.NoError(t, err)
@@ -374,9 +372,8 @@ func TestOpenDockerBuildContext_StagesDockerfileExcludedByDockerignore(t *testin
 		Dockerfile: "Dockerfile",
 	}
 
-	input, reportProgress, err := prepareDockerBuildInput(req)
+	input, err := prepareDockerBuildInput(req)
 	require.NoError(t, err)
-	assert.False(t, reportProgress)
 
 	buildContext, dockerfileForBuild, err := openDockerBuildContext(input.buildFilesystemInput)
 	require.NoError(t, err)
@@ -430,7 +427,7 @@ func TestOpenDockerBuildContext_StagesDockerfileExcludedByRootedDockerignorePatt
 	require.NoError(t, os.WriteFile(filepath.Join(contextDir, "Dockerfile"), []byte("FROM alpine:3.20\n"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(contextDir, ".dockerignore"), []byte("/Dockerfile\n"), 0o644))
 
-	input, _, err := prepareDockerBuildInput(types.BuildRequest{ContextDir: contextDir, Dockerfile: "Dockerfile"})
+	input, err := prepareDockerBuildInput(types.BuildRequest{ContextDir: contextDir, Dockerfile: "Dockerfile"})
 	require.NoError(t, err)
 	assert.True(t, input.dockerfileOutsideCtx)
 
@@ -502,8 +499,13 @@ func TestParseUlimits(t *testing.T) {
 	}
 }
 
+func TestPrepareBuildFilesystemInput_RejectsEmptyContextDir(t *testing.T) {
+	_, err := prepareBuildFilesystemInput(types.BuildRequest{})
+	require.ErrorAs(t, err, new(*types.BuildContextDirRequiredError))
+}
+
 func TestPrepareDockerBuildInput_RejectsInvalidUlimit(t *testing.T) {
-	_, _, err := prepareDockerBuildInput(types.BuildRequest{
+	_, err := prepareDockerBuildInput(types.BuildRequest{
 		ContextDir: createBuildContextWithDockerfile(t),
 		Dockerfile: "Dockerfile",
 		Ulimits:    map[string]string{"nofile": "2048:1024"},
@@ -518,7 +520,7 @@ func TestBuildDockerImageOptions_NormalizesPlatformArchitecture(t *testing.T) {
 		Dockerfile: "Dockerfile",
 		Platforms:  []string{"linux/x86_64"},
 	}
-	input, _, err := prepareDockerBuildInput(req)
+	input, err := prepareDockerBuildInput(req)
 	require.NoError(t, err)
 
 	buildOpts, err := buildDockerImageOptions(req, input, "Dockerfile", nil)

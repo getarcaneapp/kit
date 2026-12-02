@@ -117,9 +117,8 @@ func TestPrepareDockerBuildInput_ReturnsCommonTypedErrors(t *testing.T) {
 		Platforms:  []string{"linux/amd64", "linux/arm64"},
 	}
 
-	_, reportProgress, err := prepareDockerBuildInput(req)
+	_, err := prepareDockerBuildInput(req)
 	require.Error(t, err)
-	assert.True(t, reportProgress)
 
 	var typedErr *types.DockerBuildMultiPlatformUnsupportedError
 	assert.ErrorAs(t, err, &typedErr)
