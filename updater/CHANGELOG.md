@@ -1,3 +1,38 @@
+## updater/v0.14.3
+
+### Bug fixes
+
+* do not roll back standalone recreate on event record error([519486c](https://github.com/getarcaneapp/kit/commit/519486cc245a797a8e7cc06e26b9ed41de2fb22e) by @kmendell)
+* honor SelfContainerID in compose groups, rankings, and swarm checks([1125b51](https://github.com/getarcaneapp/kit/commit/1125b51a1ccd034b80e22e7d53dff11189cc1140) by @kmendell)
+* inspect container directly in UpdateContainer instead of substring filter([848e10b](https://github.com/getarcaneapp/kit/commit/848e10be6df2f89d94e57cf3efdb8d8eb4907fe3) by @kmendell)
+* recreate unchanged images when ApplyPending runs with Force([03ded8b](https://github.com/getarcaneapp/kit/commit/03ded8b32d023f8d16ff5a00738a7b4d3450aa14) by @kmendell)
+* detach backup rename and restore stopped container on rename failure([420f637](https://github.com/getarcaneapp/kit/commit/420f63739760660f9abf699b681dac1dbfad0818) by @kmendell)
+* keep pending records after inspect failure or busy-container skip([0ec6db1](https://github.com/getarcaneapp/kit/commit/0ec6db1a8a9f761f51a5b433ca8a425466e099de) by @kmendell)
+* keep cached Docker client when caller context is canceled([3868fae](https://github.com/getarcaneapp/kit/commit/3868fae1a14d122fa5ba0068750c1513061ec904) by @kmendell)
+* normalize remote digest in CheckImageNeedsUpdate([109d755](https://github.com/getarcaneapp/kit/commit/109d755ad04417752774f5de83a60586c4220a7e) by @kmendell)
+* refcount active project updates and guard release callbacks with sync.Once([49e78b9](https://github.com/getarcaneapp/kit/commit/49e78b9b014f4d9a95ba16de3cd87ff20661266f) by @kmendell)
+* bound detached operations with OperationTimeout or fallback deadline([462bc42](https://github.com/getarcaneapp/kit/commit/462bc429b4ebe8d082c7a92f878ae0964829759d) by @kmendell)
+* guard nil Docker client in default puller and compose updater([36ccdf1](https://github.com/getarcaneapp/kit/commit/36ccdf1ffc96848e0a8c9fb49b93ba9577093f0f) by @kmendell)
+* only fall back from HEAD to GET when digest header is missing([c405766](https://github.com/getarcaneapp/kit/commit/c405766379a1308b5ead1df96e8cdd5f1ad6e5e1) by @kmendell)
+* ignore inactive pending records when choosing targeted apply path([6d71ece](https://github.com/getarcaneapp/kit/commit/6d71ece760bcab321783a0895051310b86438c5b) by @kmendell)
+
+### Performance improvements
+
+* compile tag policy once and rank candidates before filtering([fe8695f](https://github.com/getarcaneapp/kit/commit/fe8695fb21385edec4357460e4b26958ee3541c1) by @kmendell)
+* cache Compose project lookups within a run([e764565](https://github.com/getarcaneapp/kit/commit/e764565d5565b30f3333ba9affca76b64d2ad846) by @kmendell)
+* avoid normalizing container image refs per targeted record([0a30a39](https://github.com/getarcaneapp/kit/commit/0a30a3948a1298576c0c43f33526bda51bed0f1e) by @kmendell)
+* skip marshaling pull progress when discarding output([5be7264](https://github.com/getarcaneapp/kit/commit/5be72643a74c39a025a26c02dadc6742a7146e0f) by @kmendell)
+* check exact label key before case-insensitive scan([d80721b](https://github.com/getarcaneapp/kit/commit/d80721b09956f61c9f3b7f7988689a8ae14449fa) by @kmendell)
+
+### Other
+
+* unify eligibility checks, compose verification, and immutability helper([523dc84](https://github.com/getarcaneapp/kit/commit/523dc843937fb55578443e199333ebb1272ce604) by @kmendell)
+* remove unused ContainerWithDeps.Inspect and dead restart error return([8c42fec](https://github.com/getarcaneapp/kit/commit/8c42fec17ee60e5d1f337199b8f72874615cb053) by @kmendell)
+
+
+
+**Full Changelog**: https://github.com/getarcaneapp/kit/compare/updater/v0.14.2...updater/v0.14.3
+
 ## updater/v0.14.2
 
 ### Bug fixes
