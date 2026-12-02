@@ -433,6 +433,9 @@ func (t *tree) child(parent frame, entry fs.DirEntry, leaf bool, emit emitFunc) 
 			depth:     parent.depth + 1,
 		}, !leaf && !t.skip(name)
 	case t.follow && entry.Type()&fs.ModeSymlink != 0:
+		if emit == nil && (leaf || t.skip(name)) {
+			return frame{}, false
+		}
 		if target, ok := t.dirTarget(realPath); ok {
 			if leaf || t.skip(name) {
 				return frame{}, false
