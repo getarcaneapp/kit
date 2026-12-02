@@ -1,3 +1,32 @@
+## updater/v0.14.4
+
+### Bug fixes
+
+* inspect and lock containers before building Compose batches([550031d](https://github.com/getarcaneapp/kit/commit/550031dd17842f6cf05483b7d28b9ce6d504451c) by @kmendell)
+* still restart stale containers when pending image was pre-pulled([c7112f1](https://github.com/getarcaneapp/kit/commit/c7112f1995fa2285b33ca829b96acdf11e222041) by @kmendell)
+* verify mixed Compose groups per service instead of per project([8390c5e](https://github.com/getarcaneapp/kit/commit/8390c5ec3a41b5e8e6dc88ed047a6cbc142d5697) by @kmendell)
+* keep clearing applied targeted records after a clear error([68624bd](https://github.com/getarcaneapp/kit/commit/68624bde2f1bb2d3c533ceba038dfaa349917c0b) by @kmendell)
+* keep shared unscoped pending records while sibling containers lag([66e0289](https://github.com/getarcaneapp/kit/commit/66e028964912229cc46b3e947fc7a196374307bd) by @kmendell)
+* skip empty refs and canceled contexts in GetImageIDsForRef fallback([b963953](https://github.com/getarcaneapp/kit/commit/b9639535c78a77d71d721bc1d90581cccee3a60d) by @kmendell)
+* skip the Docker socket proxy container in UpdateContainer([fc5380f](https://github.com/getarcaneapp/kit/commit/fc5380f81c4ee43f41fa55b6ddf1fce53765729d) by @kmendell)
+* align CheckContainerUpdate lookup and pullable ref resolution with UpdateContainer([adaaf68](https://github.com/getarcaneapp/kit/commit/adaaf68812c0d42b6d7cc03935b46a3d71861ae0) by @kmendell)
+* record single-container UpdateContainer results with RunRecorder([076e547](https://github.com/getarcaneapp/kit/commit/076e54761a34d65e2ad8c4b4b9b6de5d1a4812ba) by @kmendell)
+* return ErrNilDockerClient consistently and drop dead error sentinels([6b3fa73](https://github.com/getarcaneapp/kit/commit/6b3fa736ad210a4955cf6c6ba99703b5a829fba2) by @kmendell)
+* prefer running Compose metadata container and use flag-safe CLI args([a67739e](https://github.com/getarcaneapp/kit/commit/a67739eb422a0bf61a6ce0f7fa6a0ea315ed4199) by @kmendell)
+* include image ref in MemoryPendingStore keys to prevent tag collisions([222a9b4](https://github.com/getarcaneapp/kit/commit/222a9b4e5cad8afca87eac10c68d0c9822da92a0) by @kmendell)
+* strip leading slashes from container network and depends-on names([19448ca](https://github.com/getarcaneapp/kit/commit/19448ca2e7db2ada286590ebdd0b7a465cb9fb85) by @kmendell)
+* match tag-policy, configured-image, and depends-on labels case-insensitively([40976b5](https://github.com/getarcaneapp/kit/commit/40976b50b214cc352b0d5174af5ad58fedfbaa7a) by @kmendell)
+* bound single-container Compose lookup and verification with OperationTimeout([06ce831](https://github.com/getarcaneapp/kit/commit/06ce83147d4c2874be3bd59221b94b83f6f4955f) by @kmendell)
+
+### Performance improvements
+
+* filter ineligible implicit candidates before Docker inspect([6c07c01](https://github.com/getarcaneapp/kit/commit/6c07c0113ae2e935755b5a90992b30afef7c7e11) by @kmendell)
+* coalesce repeated DockerClient health pings within a short window([41b338f](https://github.com/getarcaneapp/kit/commit/41b338f47d1d7dc4567d9cdbc6e4b73358b25df5) by @kmendell)
+
+
+
+**Full Changelog**: https://github.com/getarcaneapp/kit/compare/updater/v0.14.3...updater/v0.14.4
+
 ## updater/v0.14.3
 
 ### Bug fixes
