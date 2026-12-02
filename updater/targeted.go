@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"slices"
 
 	"github.com/moby/moby/api/types/container"
@@ -344,7 +343,7 @@ func (s *Service) pullTargetPlans(ctx context.Context, dockerClient *client.Clie
 		}
 		err, seen := pulled[plan.newRef]
 		if !seen {
-			err = s.config.ImagePuller.PullImage(ctx, plan.newRef, io.Discard)
+			err = s.config.ImagePuller.PullImage(ctx, plan.newRef, nil)
 			pulled[plan.newRef] = err
 		}
 		if err != nil {

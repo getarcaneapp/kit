@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"path"
 	"slices"
@@ -117,7 +116,7 @@ func (s *Service) UpdateContainer(ctx context.Context, containerID string, opts 
 		return out, nil
 	}
 
-	if pullErr := s.config.ImagePuller.PullImage(ctx, normalizedRef, io.Discard); pullErr != nil {
+	if pullErr := s.config.ImagePuller.PullImage(ctx, normalizedRef, nil); pullErr != nil {
 		appendResult(out, containerResult(target.ID, name, StatusFailed, fmt.Sprintf("pull failed: %v", pullErr)))
 		return out, nil
 	}

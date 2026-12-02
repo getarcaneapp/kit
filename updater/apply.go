@@ -3,7 +3,6 @@ package updater
 import (
 	"context"
 	"fmt"
-	"io"
 	"slices"
 	"strings"
 
@@ -151,7 +150,7 @@ func (s *Service) applyUpdatePlan(ctx context.Context, digestChecker *digestchec
 		return check.CheckedViaAPI && check.Error == nil && !check.NeedsUpdate
 	}()
 	if !upToDate {
-		if err := s.config.ImagePuller.PullImage(ctx, plan.newRef, io.Discard); err != nil {
+		if err := s.config.ImagePuller.PullImage(ctx, plan.newRef, nil); err != nil {
 			return StatusFailed, fmt.Sprintf("pull failed: %v", err)
 		}
 	}

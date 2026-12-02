@@ -149,7 +149,7 @@ func (p defaultImagePuller) PullImage(ctx context.Context, imageRef string, prog
 		if msg.Error != nil {
 			return fmt.Errorf("pull %s: %w", imageRef, msg.Error)
 		}
-		if progress == nil {
+		if progress == nil || progress == io.Discard {
 			continue
 		}
 		if writeErr := json.MarshalWrite(progress, msg); writeErr != nil {
