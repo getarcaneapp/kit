@@ -551,6 +551,31 @@ func TestApplyPendingKeepsRecordOnInspectFailureOrBusyContainer(t *testing.T) {
 	}
 }
 
+func TestApplyPendingIgnoresInactiveTargetedRecords(t *testing.T) {
+	next := "1.2.0"
+	dockerProvider := &fakeDockerClientProvider{err: errors.New("docker should not be contacted")}
+	service := newServiceForTest(t, Config{
+		DockerClientProvider: dockerProvider,
+		PendingStore: &fakePendingStore{records: []ImageUpdateRecord{{
+			ID:            "sha256:app",
+			ContainerID:   "app-1",
+			Repository:    "app",
+			Tag:           "1.0.0",
+			LatestVersion: &next,
+			UpdateType:    UpdateTypeTag,
+			HasUpdate:     false,
+		}}},
+	})
+
+	got, err := service.ApplyPending(t.Context(), Options{})
+	if err != nil {
+		t.Fatalf("ApplyPending() error = %v", err)
+	}
+	if got.Checked != 0 || got.Updated != 0 || got.Failed != 0 || dockerProvider.calls != 0 {
+		t.Fatalf("ApplyPending() = %+v, dockerCalls = %d, want no work", got, dockerProvider.calls)
+	}
+}
+
 // ApplyPending works through the updates a PendingStore reports, then restarts
 // the containers still running the images it replaced.
 func ExampleService_ApplyPending() {

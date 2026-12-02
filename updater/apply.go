@@ -25,10 +25,12 @@ func (s *Service) ApplyPending(ctx context.Context, opts Options) (out *Result, 
 	if err != nil {
 		return nil, fmt.Errorf("query pending image updates: %w", err)
 	}
-	if slices.ContainsFunc(records, func(record ImageUpdateRecord) bool { return record.IsTagUpdate() || record.ContainerID != "" }) {
+	if slices.ContainsFunc(records, func(record ImageUpdateRecord) bool {
+		return record.NeedsUpdate() && (record.IsTagUpdate() || record.ContainerID != "")
+	}) {
 		return out, s.applyTargetedRecords(ctx, records, opts, out)
 	}
-	if len(records) == 0 {
+	if !slices.ContainsFunc(records, ImageUpdateRecord.NeedsUpdate) {
 		return out, nil
 	}
 	usedImages, err := s.usedImages(ctx, exclusionPolicy(!opts.IgnoreSettingsExclusions))
