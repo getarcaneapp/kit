@@ -25,16 +25,24 @@ type (
 		// are stored; everything below them resolves by walking up to the
 		// nearest alias.
 		aliases map[string][]string
+		// linkTarget is the reverse index of aliases (logical link -> target),
+		// paired with linkPaths (sorted lazily) so forget checks unrelated
+		// paths in O(log A) instead of scanning aliases.
+		linkTarget map[string]string
 		// lost holds roots whose subscription is gone and is being retried.
 		lost map[string]struct{}
+		// linkPaths holds the keys of linkTarget, sorted whenever linkPathsDirty
+		// is false.
+		linkPaths []string
 		// watched holds every subscribed directory, sorted, so a moved or
 		// removed subtree can be released without listing all watches.
-		watched  []string
-		skip     func(name string) bool
-		log      *slog.Logger
-		roots    []rootDir
-		maxDepth int
-		follow   bool
+		watched        []string
+		skip           func(name string) bool
+		log            *slog.Logger
+		roots          []rootDir
+		maxDepth       int
+		follow         bool
+		linkPathsDirty bool
 	}
 
 	// rootDir is one watched root.
@@ -81,14 +89,25 @@ func newTree[K comparable](roots []string, cfg Config[K]) *tree {
 		dirs = append(dirs, rootDir{path: root, prefix: withSep(root)})
 	}
 	return &tree{
-		aliases:  make(map[string][]string),
-		lost:     make(map[string]struct{}),
-		skip:     cfg.SkipDir,
-		log:      cfg.Logger,
-		roots:    dirs,
-		maxDepth: cfg.MaxDepth,
-		follow:   cfg.FollowSymlinks,
+		aliases:    make(map[string][]string),
+		linkTarget: make(map[string]string),
+		lost:       make(map[string]struct{}),
+		skip:       cfg.SkipDir,
+		log:        cfg.Logger,
+		roots:      dirs,
+		maxDepth:   cfg.MaxDepth,
+		follow:     cfg.FollowSymlinks,
 	}
+}
+
+// reset clears all tracked subscriptions and aliases for a fresh watcher.
+func (t *tree) reset() {
+	clear(t.aliases)
+	clear(t.linkTarget)
+	clear(t.lost)
+	t.linkPaths = nil
+	t.linkPathsDirty = false
+	t.watched = nil
 }
 
 // withSep returns path with exactly one trailing separator.
@@ -373,17 +392,24 @@ func (t *tree) walk(ctx context.Context, fsw *fsnotify.Watcher, start frame, emi
 // an earlier root in Config.Roots takes precedence; within one root the
 // first link recorded wins.
 func (t *tree) alias(target, logical string) {
-	links := t.aliases[target]
-	if slices.Contains(links, logical) {
+	if prev, ok := t.linkTarget[logical]; ok && prev == target {
 		return
 	}
-	links = append(links, logical)
-	slices.SortStableFunc(links, func(a, b string) int {
-		ia, _ := t.locate(a)
-		ib, _ := t.locate(b)
-		return cmp.Compare(ia, ib)
-	})
-	t.aliases[target] = links
+	links := t.aliases[target]
+	if !slices.Contains(links, logical) {
+		links = append(links, logical)
+		slices.SortStableFunc(links, func(a, b string) int {
+			ia, _ := t.locate(a)
+			ib, _ := t.locate(b)
+			return cmp.Compare(ia, ib)
+		})
+		t.aliases[target] = links
+	}
+	if _, ok := t.linkTarget[logical]; !ok {
+		t.linkPaths = append(t.linkPaths, logical)
+		t.linkPathsDirty = true
+	}
+	t.linkTarget[logical] = target
 }
 
 // child classifies one directory entry. It returns a frame to walk for
@@ -522,16 +548,51 @@ func (t *tree) unwatch(fsw *fsnotify.Watcher, path string) {
 // target's subscriptions are removed only once no link points at it any
 // more. Subscriptions under the removed path itself are released by unwatch.
 func (t *tree) forget(fsw *fsnotify.Watcher, logical string) {
-	if len(t.aliases) == 0 {
+	if len(t.linkTarget) == 0 {
 		return
 	}
-	gone := func(link string) bool { return within(link, logical) }
-	var targets []string
-	for target, links := range t.aliases {
-		if !slices.ContainsFunc(links, gone) {
-			continue
+	if t.linkPathsDirty {
+		slices.Sort(t.linkPaths)
+		t.linkPathsDirty = false
+	}
+
+	var gone []string
+	if logical == "." {
+		t.linkPaths = slices.DeleteFunc(t.linkPaths, func(link string) bool {
+			if !within(link, ".") {
+				return false
+			}
+			gone = append(gone, link)
+			return true
+		})
+	} else {
+		prefix := withSep(logical)
+		from, _ := slices.BinarySearch(t.linkPaths, prefix)
+		to := from
+		for to < len(t.linkPaths) && strings.HasPrefix(t.linkPaths[to], prefix) {
+			to++
 		}
-		if kept := slices.DeleteFunc(links, gone); len(kept) > 0 {
+		if from < to {
+			gone = append(gone, t.linkPaths[from:to]...)
+			t.linkPaths = slices.Delete(t.linkPaths, from, to)
+		}
+		if _, ok := t.linkTarget[logical]; ok {
+			gone = append(gone, logical)
+			if i, found := slices.BinarySearch(t.linkPaths, logical); found {
+				t.linkPaths = slices.Delete(t.linkPaths, i, i+1)
+			}
+		}
+	}
+	if len(gone) == 0 {
+		return
+	}
+
+	var targets []string
+	for _, link := range gone {
+		target := t.linkTarget[link]
+		delete(t.linkTarget, link)
+		kept := slices.DeleteFunc(t.aliases[target], func(l string) bool { return l == link })
+		if len(kept) > 0 {
 			t.aliases[target] = kept
 			continue
 		}

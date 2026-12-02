@@ -152,9 +152,7 @@ func (w *Watcher[K]) Stop() error {
 // before any is walked, so links between roots are recognised whatever the
 // order.
 func (w *Watcher[K]) addRoots(ctx context.Context, fsw *fsnotify.Watcher, t *tree) error {
-	clear(t.aliases)
-	clear(t.lost)
-	t.watched = nil
+	t.reset()
 	var errs []error
 	for i, root := range t.roots {
 		if err := t.subscribe(fsw, i); err != nil {

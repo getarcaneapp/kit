@@ -47,3 +47,22 @@ func BenchmarkOffer(b *testing.B) {
 		i++
 	}
 }
+
+// BenchmarkForgetMiss measures the cost of forget on an unrelated file delete
+// or rename as the number of followed symlinks grows.
+func BenchmarkForgetMiss(b *testing.B) {
+	for _, n := range []int{10, 1_000, 10_000} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			tr := testTree("/srv/projects")
+			for i := range n {
+				tr.alias("/data/target-"+strconv.Itoa(i), "/srv/projects/link-"+strconv.Itoa(i))
+			}
+			// Warm the sorted link index once.
+			tr.forget(nil, "/srv/projects/plain/tmp")
+			b.ReportAllocs()
+			for b.Loop() {
+				tr.forget(nil, "/srv/projects/plain/file.yaml")
+			}
+		})
+	}
+}
