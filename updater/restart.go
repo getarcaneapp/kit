@@ -258,7 +258,7 @@ func (s *Service) executeRestartPlans(ctx context.Context, dockerClient *client.
 		if plan.inspect == nil {
 			inspectResult, inspectErr := compat.ContainerInspectWithCompatibility(ctx, dockerClient, plan.cnt.ID, client.ContainerInspectOptions{})
 			if inspectErr != nil {
-				results = append(results, containerResult(plan.cnt.ID, candidate.Name, StatusFailed, fmt.Sprintf("inspect failed: %v", inspectErr)))
+				results = append(results, standaloneRestartResult(candidate.Name, plan, StatusFailed, fmt.Sprintf("inspect failed: %v", inspectErr)))
 				continue
 			}
 			plan.inspect = new(withConfiguredImage(inspectResult.Container))

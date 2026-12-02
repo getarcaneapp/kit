@@ -477,6 +477,80 @@ func TestApplyPendingKeepsPulledRecordWhenRestartFails(t *testing.T) {
 	}
 }
 
+func TestApplyPendingKeepsRecordOnInspectFailureOrBusyContainer(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		inspectFail bool
+		busy        bool
+	}{
+		{name: "inspect failure", inspectFail: true},
+		{name: "busy container skipped", busy: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			store := &fakePendingStore{records: []ImageUpdateRecord{{
+				ID:         "sha256:old-app",
+				Repository: "app",
+				Tag:        "1",
+				HasUpdate:  true,
+				UpdateType: UpdateTypeDigest,
+			}}}
+			pulled := false
+			dockerClient := newDockerClientForHandler(t, func(w http.ResponseWriter, r *http.Request) {
+				path := dockerAPIPath(r.URL.Path)
+				switch {
+				case r.Method == http.MethodGet && path == "/images/app:1/json":
+					id := "sha256:old-app"
+					if pulled {
+						id = "sha256:new-app"
+					}
+					writeDockerJSON(t, w, image.InspectResponse{ID: id})
+				case r.Method == http.MethodGet && path == "/containers/json":
+					writeDockerJSON(t, w, []container.Summary{
+						{ID: "app-id", Names: []string{"/app"}, Image: "app:1", ImageID: "sha256:old-app", State: "running"},
+					})
+				case r.Method == http.MethodGet && path == "/containers/app-id/json":
+					if tt.inspectFail {
+						http.Error(w, "inspect unavailable", http.StatusInternalServerError)
+						return
+					}
+					writeDockerJSON(t, w, container.InspectResponse{
+						State:  &container.State{Running: true},
+						ID:     "app-id",
+						Name:   "/app",
+						Image:  "sha256:old-app",
+						Config: &container.Config{Image: "app:1"},
+					})
+				default:
+					http.Error(w, "unexpected path: "+r.Method+" "+r.URL.Path, http.StatusNotFound)
+				}
+			})
+			service := newServiceForTest(t, Config{
+				DockerClientProvider: &fakeDockerClientProvider{client: dockerClient},
+				PendingStore:         store,
+				ImagePuller:          &fakePuller{after: func(string) { pulled = true }},
+				UsedImageCollector: UsedImageCollectorFunc(func(context.Context) (map[string]struct{}, error) {
+					return map[string]struct{}{"docker.io/library/app:1": {}}, nil
+				}),
+			})
+			if tt.busy {
+				release, err := service.BeginContainerUpdate("app-id")
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer release()
+			}
+
+			got, err := service.ApplyPending(t.Context(), Options{})
+			if err != nil {
+				t.Fatalf("ApplyPending() error = %v", err)
+			}
+			if len(store.cleared) != 0 {
+				t.Fatalf("cleared records = %#v, want none; items=%#v", store.cleared, got.Items)
+			}
+		})
+	}
+}
+
 // ApplyPending works through the updates a PendingStore reports, then restarts
 // the containers still running the images it replaced.
 func ExampleService_ApplyPending() {

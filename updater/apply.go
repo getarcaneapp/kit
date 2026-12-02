@@ -117,13 +117,13 @@ func (s *Service) ApplyPending(ctx context.Context, opts Options) (out *Result, 
 	}
 	for _, plan := range plans {
 		newRef := refs.NormalizeImageUpdateRef(plan.newRef)
-		restartFailed := slices.ContainsFunc(restarted, func(item ResourceResult) bool {
-			return item.Status == StatusFailed && newRef != "" && refs.NormalizeImageUpdateRef(item.NewImage) == newRef
+		restartIncomplete := slices.ContainsFunc(restarted, func(item ResourceResult) bool {
+			return (item.Status == StatusFailed || item.Status == StatusSkipped) && newRef != "" && refs.NormalizeImageUpdateRef(item.NewImage) == newRef
 		})
 		switch {
 		case !plan.pulled:
-		case restartFailed:
-			s.logger.WarnContext(ctx, "keeping image update record after restart failure", "imageRef", plan.oldRef, "newRef", plan.newRef)
+		case restartIncomplete:
+			s.logger.WarnContext(ctx, "keeping image update record after incomplete container restart", "imageRef", plan.oldRef, "newRef", plan.newRef)
 		default:
 			if clearErr := s.config.PendingStore.ClearImageUpdateRecord(ctx, plan.record); clearErr != nil {
 				s.logger.WarnContext(ctx, "failed to clear image update record", "imageRef", plan.oldRef, "error", clearErr)
