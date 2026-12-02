@@ -129,7 +129,7 @@ func (s *Service) UpdateContainer(ctx context.Context, containerID string, opts 
 	}
 	if compareErr == nil && !changed && !opts.Force && !tagChanged {
 		appendResult(out, containerResult(target.ID, name, StatusSkipped, "image digest unchanged after pull"))
-		s.clearPendingRecord(ctx, target.ID, normalizedRef)
+		s.clearPendingRecord(ctx, dockerClient, target.ID, normalizedRef)
 		return out, nil
 	}
 
@@ -157,32 +157,71 @@ func (s *Service) UpdateContainer(ctx context.Context, containerID string, opts 
 	if !selfUpdate {
 		_ = s.notify(ctx, target.ID, name, imageRef, inspect.Image, normalizedRef)
 	}
-	s.clearPendingRecord(ctx, target.ID, normalizedRef)
+	s.clearPendingRecord(ctx, dockerClient, target.ID, normalizedRef)
 	return out, nil
 }
 
 // clearPendingRecord clears the stored records an applied update satisfied, matching NewImageRef so a
-// re-pulled old tag leaves its tag update pending. Records are cleared as stored, since stores key by ID.
-func (s *Service) clearPendingRecord(ctx context.Context, containerID, imageRef string) {
+// re-pulled old tag leaves its tag update pending. Unscoped digest records stay pending while another
+// running container still uses an outdated image for that ref.
+func (s *Service) clearPendingRecord(ctx context.Context, dockerClient *client.Client, containerID, imageRef string) {
 	normalized := refs.NormalizeImageUpdateRef(imageRef)
 	if normalized == "" {
 		return
 	}
-	records, err := s.config.PendingStore.PendingImageUpdates(ctx)
+	clearDetached, cancelDetached := s.detachedCtx(ctx)
+	defer cancelDetached()
+	clearCtx, cancelClear := s.opCtx(clearDetached)
+	defer cancelClear()
+
+	records, err := s.config.PendingStore.PendingImageUpdates(clearCtx)
 	if err != nil {
-		s.logger.WarnContext(ctx, "failed to load pending records to clear applied update", "imageRef", imageRef, "error", err)
+		s.logger.WarnContext(clearCtx, "failed to load pending records to clear applied update", "imageRef", imageRef, "error", err)
 		return
 	}
+	siblingChecked, hasOutdatedSibling := false, false
 	for _, record := range records {
 		if (record.ContainerID != "" && record.ContainerID != containerID) ||
 			(record.IsTagUpdate() && record.ContainerID == "") ||
 			refs.NormalizeImageUpdateRef(record.NewImageRef()) != normalized {
 			continue
 		}
-		if err = s.config.PendingStore.ClearImageUpdateRecord(ctx, record); err != nil {
-			s.logger.WarnContext(ctx, "failed to clear applied update record", "imageRef", imageRef, "error", err)
+		if record.ContainerID == "" && dockerClient != nil {
+			if !siblingChecked {
+				hasOutdatedSibling = s.hasOutdatedSiblingForRef(clearCtx, dockerClient, containerID, normalized)
+				siblingChecked = true
+			}
+			if hasOutdatedSibling {
+				continue
+			}
+		}
+		if err = s.config.PendingStore.ClearImageUpdateRecord(clearCtx, record); err != nil {
+			s.logger.WarnContext(clearCtx, "failed to clear applied update record", "imageRef", imageRef, "error", err)
 		}
 	}
+}
+
+func (s *Service) hasOutdatedSiblingForRef(ctx context.Context, dockerClient *client.Client, updatedID, normalizedRef string) bool {
+	pulledImg, err := dockerClient.ImageInspect(ctx, normalizedRef)
+	if err != nil {
+		return true
+	}
+	listed, err := dockerClient.ContainerList(ctx, client.ContainerListOptions{All: false})
+	if err != nil {
+		return true
+	}
+	for _, cnt := range listed.Items {
+		if cnt.ID == updatedID || cnt.ImageID == pulledImg.ID {
+			continue
+		}
+		if labels.IsUpdateDisabled(cnt.Labels) || labels.IsSwarmTask(cnt.Labels) {
+			continue
+		}
+		if refs.NormalizeImageUpdateRef(cnt.Image) == normalizedRef {
+			return true
+		}
+	}
+	return false
 }
 
 // updateComposeOrStandalone applies newRef through the container's Compose project when it resolves,

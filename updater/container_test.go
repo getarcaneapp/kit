@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/image"
 	"github.com/moby/moby/api/types/network"
 
 	"kit.getarcane.app/updater/labels"
@@ -101,8 +102,56 @@ func TestClearPendingRecord(t *testing.T) {
 			store := &fakePendingStore{records: []ImageUpdateRecord{tt.record}}
 			service := newServiceForTest(t, Config{PendingStore: store})
 
-			service.clearPendingRecord(t.Context(), "container", tt.appliedRef)
+			service.clearPendingRecord(t.Context(), nil, "container", tt.appliedRef)
 
+			if cleared := len(store.cleared) > 0; cleared != tt.wantCleared {
+				t.Fatalf("cleared = %v (%v), want %v", cleared, store.cleared, tt.wantCleared)
+			}
+		})
+	}
+}
+
+func TestClearPendingRecordKeepsUnscopedRecordWhileSiblingLags(t *testing.T) {
+	record := ImageUpdateRecord{ID: "digest-rec", Repository: "nginx", Tag: "1.27", HasUpdate: true, UpdateType: UpdateTypeDigest}
+	for _, tt := range []struct {
+		name        string
+		siblings    []container.Summary
+		wantCleared bool
+	}{
+		{
+			name: "outdated sibling keeps shared record",
+			siblings: []container.Summary{
+				{ID: "updated-new", Image: "nginx:1.27", ImageID: "sha256:new", State: "running"},
+				{ID: "sibling-old", Image: "nginx:1.27", ImageID: "sha256:old", State: "running"},
+			},
+			wantCleared: false,
+		},
+		{
+			name: "all siblings current clears shared record",
+			siblings: []container.Summary{
+				{ID: "updated-new", Image: "nginx:1.27", ImageID: "sha256:new", State: "running"},
+				{ID: "sibling-new", Image: "nginx:1.27", ImageID: "sha256:new", State: "running"},
+			},
+			wantCleared: true,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dockerClient := newDockerClientForHandler(t, func(w http.ResponseWriter, r *http.Request) {
+				switch dockerAPIPath(r.URL.Path) {
+				case "/images/docker.io/library/nginx:1.27/json":
+					writeDockerJSON(t, w, image.InspectResponse{ID: "sha256:new"})
+				case "/containers/json":
+					writeDockerJSON(t, w, tt.siblings)
+				default:
+					http.Error(w, "unexpected path: "+r.URL.Path, http.StatusNotFound)
+				}
+			})
+			store := &fakePendingStore{records: []ImageUpdateRecord{record}}
+			service := newServiceForTest(t, Config{PendingStore: store})
+			canceled, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			service.clearPendingRecord(canceled, dockerClient, "updated-old", "nginx:1.27")
 			if cleared := len(store.cleared) > 0; cleared != tt.wantCleared {
 				t.Fatalf("cleared = %v (%v), want %v", cleared, store.cleared, tt.wantCleared)
 			}
