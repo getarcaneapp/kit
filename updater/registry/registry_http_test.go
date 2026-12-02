@@ -172,6 +172,31 @@ func TestFetchDigestDoesNotFallBackOnRegistryError(t *testing.T) {
 	}
 }
 
+func TestFetchDigestDoesNotFallBackOnTransportError(t *testing.T) {
+	var manifestRequests int
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/v2/" {
+			return tagsResponse(r, http.StatusOK, ""), nil
+		}
+		manifestRequests++
+		if r.Method != http.MethodHead {
+			t.Errorf("unexpected %s after transport error", r.Method)
+		}
+		return nil, errors.New("tls: handshake failure")
+	})}
+	if _, err := FetchDigest(t.Context(), Request{
+		HTTPClient: client,
+		Host:       "registry.test",
+		Repository: "team/app",
+		Tag:        "1.2.3",
+	}); err == nil {
+		t.Fatal("FetchDigest returned nil error")
+	}
+	if manifestRequests != 1 {
+		t.Fatalf("manifestRequests = %d, want 1", manifestRequests)
+	}
+}
+
 func TestFetchDigestRejectsNonHTTPSAuthRealm(t *testing.T) {
 	client := fakeRegistry(t, "http://auth.test/token", func(*http.Request) {
 		t.Error("token requested from non-HTTPS realm")

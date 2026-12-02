@@ -157,10 +157,10 @@ func FetchDigest(ctx context.Context, req Request) (string, error) {
 	options := remoteOptions(requestCtx, req)
 
 	// HEAD does not count as a pull. Fall back to GET only when the registry
-	// answered without a digest header, since GET computes it from the manifest.
+	// answered without required HEAD headers (such as Docker-Content-Digest),
+	// since GET computes the digest from the manifest body.
 	desc, err := remote.Head(ref, options...)
-	var registryErr *transport.Error
-	if err != nil && !errors.As(err, &registryErr) && requestCtx.Err() == nil {
+	if shouldFallbackToGet(err) && requestCtx.Err() == nil {
 		var manifest *remote.Descriptor
 		if manifest, err = remote.Get(ref, options...); err == nil {
 			desc = &manifest.Descriptor
@@ -170,6 +170,14 @@ func FetchDigest(ctx context.Context, req Request) (string, error) {
 		return "", fmt.Errorf("fetch manifest digest: %w", err)
 	}
 	return desc.Digest.String(), nil
+}
+
+func shouldFallbackToGet(err error) bool {
+	var registryErr *transport.Error
+	if err == nil || errors.As(err, &registryErr) {
+		return false
+	}
+	return strings.Contains(err.Error(), "response did not include")
 }
 
 func parseTag(req Request) (name.Repository, name.Tag, error) {
