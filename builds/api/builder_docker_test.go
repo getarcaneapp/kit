@@ -281,6 +281,41 @@ func TestPerformDockerBuild_ClosesSessionOnBuildError(t *testing.T) {
 	}, time.Second, 10*time.Millisecond)
 }
 
+func TestPerformDockerBuild_SucceedsWhenBuildFinishesBeforeSessionDial(t *testing.T) {
+	t.Setenv("DOCKER_CONFIG", t.TempDir())
+
+	server := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/session"):
+			<-r.Context().Done()
+		case strings.HasSuffix(r.URL.Path, "/build"):
+			_, _ = io.Copy(io.Discard, r.Body)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, "{\"stream\":\"cached build\\n\"}\n")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	server.Start()
+
+	dockerClient, err := dockerclient.New(
+		dockerclient.WithHost("tcp://"+server.Listener.Addr().String()),
+		dockerclient.WithAPIVersion("1.54"),
+	)
+	require.NoError(t, err)
+	defer func() { _ = dockerClient.Close() }()
+
+	service := &Service{}
+	err = service.performDockerBuild(
+		t.Context(),
+		dockerClient,
+		strings.NewReader("build context"),
+		dockerclient.ImageBuildOptions{Version: dockerbuild.BuilderBuildKit},
+		io.Discard,
+	)
+	require.NoError(t, err)
+}
+
 func TestPrepareBuildContext_StagesInlineDockerfile(t *testing.T) {
 	contextDir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(contextDir, "app.txt"), []byte("hello\n"), 0o644))

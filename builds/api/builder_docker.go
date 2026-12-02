@@ -338,7 +338,12 @@ func (b *Service) performDockerBuild(
 	}()
 	defer func() {
 		cancelSession()
-		retErr = errors.Join(retErr, buildSession.Close(), <-sessionErrCh)
+		closeErr := buildSession.Close()
+		sessionErr := <-sessionErrCh
+		if errors.Is(sessionErr, context.Canceled) {
+			sessionErr = nil
+		}
+		retErr = errors.Join(retErr, closeErr, sessionErr)
 	}()
 
 	resp, err := dockerClient.ImageBuild(ctx, buildContext, buildOpts)
