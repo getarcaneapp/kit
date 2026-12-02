@@ -498,7 +498,8 @@ func (s *Service) createAndStartStandaloneContainer(ctx context.Context, dockerC
 		}
 		_ = s.recordEvent(ctx, "container_start", resp.ID, name, map[string]any{"action": "updater_start"})
 	}
-	return resp.ID, s.recordEvent(ctx, "container_update", resp.ID, name, map[string]any{"oldContainerID": cnt.ID, "newContainerID": resp.ID, "newImage": imageRef})
+	_ = s.recordEvent(ctx, "container_update", resp.ID, name, map[string]any{"oldContainerID": cnt.ID, "newContainerID": resp.ID, "newImage": imageRef})
+	return resp.ID, nil
 }
 
 // pinVolumeMounts reattaches every volume the old container mounted by name, so anonymous and

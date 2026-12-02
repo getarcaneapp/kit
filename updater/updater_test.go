@@ -66,6 +66,7 @@ type (
 	}
 
 	fakeEventRecorder struct {
+		err    error
 		events []Event
 	}
 
@@ -342,7 +343,7 @@ func (f *fakeEventRecorder) RecordEvent(ctx context.Context, event Event) error 
 		}
 	}
 	f.events = append(f.events, event)
-	return nil
+	return f.err
 }
 
 func (h *captureLogHandler) Enabled(context.Context, slog.Level) bool {

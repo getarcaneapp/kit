@@ -879,3 +879,52 @@ func TestContainerRunFromImageIDWithConfiguredImageKeepsUpdating(t *testing.T) {
 		t.Fatalf("recreated %s = %q, want it dropped", labels.LabelConfiguredImage, got)
 	}
 }
+
+func TestUpdateStandaloneContainerIgnoresEventRecorderError(t *testing.T) {
+	var operations []string
+	dockerClient := newDockerClientForHandler(t, func(w http.ResponseWriter, r *http.Request) {
+		path := dockerAPIPath(r.URL.Path)
+		switch {
+		case r.Method == http.MethodGet && strings.HasPrefix(path, "/images/"):
+			writeDockerJSON(t, w, map[string]any{"Id": "sha256:img", "Config": map[string]any{}})
+		case r.Method == http.MethodPost && path == "/containers/old-id/stop":
+			operations = append(operations, "stop:old-id")
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost && path == "/containers/old-id/rename":
+			operations = append(operations, "rename:old-id")
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost && path == "/containers/create":
+			operations = append(operations, "create:new")
+			writeDockerJSON(t, w, map[string]any{"Id": "new-id"})
+		case r.Method == http.MethodPost && path == "/containers/new-id/start":
+			operations = append(operations, "start:new-id")
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodDelete && path == "/containers/old-id":
+			operations = append(operations, "remove:old-id")
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, path)
+			http.NotFound(w, r)
+		}
+	})
+	service := newServiceForTest(t, Config{
+		DockerClientProvider: &fakeDockerClientProvider{client: dockerClient},
+		EventRecorder:        &fakeEventRecorder{err: errors.New("audit store unavailable")},
+	})
+
+	err := service.updateComposeOrStandalone(t.Context(),
+		container.Summary{ID: "old-id", Names: []string{"/app"}},
+		container.InspectResponse{
+			State:  &container.State{Running: true},
+			ID:     "old-id",
+			Name:   "/app",
+			Image:  "sha256:old-img",
+			Config: &container.Config{Image: "app:1"},
+		},
+		"app:2",
+	)
+	if err != nil {
+		t.Fatalf("updateComposeOrStandalone() error = %v, want nil despite EventRecorder failure", err)
+	}
+	assertOperationsInOrder(t, operations, []string{"stop:old-id", "rename:old-id", "create:new", "start:new-id", "remove:old-id"})
+}
