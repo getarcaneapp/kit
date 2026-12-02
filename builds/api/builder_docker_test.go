@@ -618,13 +618,17 @@ func TestBuildWithDocker_KeepsStagedDockerfileWhenDockerignoreMatchesPattern(t *
 	require.NoError(t, err)
 	defer func() { _ = dockerClient.Close() }()
 
-	service := &Service{dockerClientProvider: testDockerClientProvider{client: dockerClient}}
-	_, err = service.buildWithDocker(t.Context(), types.BuildRequest{
+	req := types.BuildRequest{
 		ContextDir:       contextDir,
 		DockerfileInline: "FROM alpine:3.20\nCOPY app.txt /app.txt\n",
 		Tags:             []string{"arcane.local/app:test"},
 		Load:             true,
-	}, io.Discard)
+	}
+	fsInput, err := prepareBuildFilesystemInput(req)
+	require.NoError(t, err)
+
+	service := &Service{dockerClientProvider: testDockerClientProvider{client: dockerClient}}
+	_, err = service.buildWithDocker(t.Context(), req, fsInput, io.Discard)
 	require.NoError(t, err)
 
 	names := <-entriesCh

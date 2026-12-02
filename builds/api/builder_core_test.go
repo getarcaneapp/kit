@@ -196,16 +196,21 @@ func TestBuildWithBuildkitSession_WaitsForProgressStreamOnSolveError(t *testing.
 	}))
 	require.NoError(t, err)
 
+	req := types.BuildRequest{
+		ContextDir: contextDir,
+		Dockerfile: "Dockerfile",
+		Tags:       []string{"arcane.local/app:test"},
+		Load:       true,
+	}
+	fsInput, err := prepareBuildFilesystemInput(req)
+	require.NoError(t, err)
+
 	service := &Service{logger: slog.New(slog.DiscardHandler)}
 	var progress bytes.Buffer
 	_, err = service.buildWithBuildkitSession(
 		t.Context(),
-		types.BuildRequest{
-			ContextDir: contextDir,
-			Dockerfile: "Dockerfile",
-			Tags:       []string{"arcane.local/app:test"},
-			Load:       true,
-		},
+		req,
+		fsInput,
 		&progress,
 		"local",
 		&buildSession{

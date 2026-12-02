@@ -91,7 +91,10 @@ func (b *Service) buildSolveOpt(ctx context.Context, req types.BuildRequest, pro
 	if err != nil {
 		return buildkit.SolveOpt{}, nil, nil, err
 	}
+	return b.buildSolveOptWithFS(ctx, req, fsInput, providerName)
+}
 
+func (b *Service) buildSolveOptWithFS(ctx context.Context, req types.BuildRequest, fsInput buildFilesystemInput, providerName string) (buildkit.SolveOpt, func() error, func(), error) {
 	if strings.TrimSpace(req.Isolation) != "" {
 		return buildkit.SolveOpt{}, nil, nil, fmt.Errorf("unsupported build options for provider %s: isolation", providerName)
 	}

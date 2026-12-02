@@ -86,15 +86,20 @@ func (b *Service) BuildImage(ctx context.Context, req types.BuildRequest, progre
 		return nil, err
 	}
 
+	fsInput, err := prepareBuildFilesystemInput(req)
+	if err != nil {
+		return nil, err
+	}
+
 	buildSvc := b.withCachedRegistryAuth()
 
 	if providerName == "local" {
-		requiresDirectBuildkitSession, requiresErr := requiresDirectLocalBuildkitSession(req)
+		requiresDirectBuildkitSession, requiresErr := requiresDirectLocalBuildkitSessionForInput(fsInput)
 		if requiresErr != nil {
 			return nil, requiresErr
 		}
 		if !requiresDirectBuildkitSession {
-			return buildSvc.buildWithDocker(buildCtx, req, progressWriter)
+			return buildSvc.buildWithDocker(buildCtx, req, fsInput, progressWriter)
 		}
 
 		dockerClient, clientErr := buildSvc.dockerClientProvider.GetClient(buildCtx)
@@ -115,7 +120,7 @@ func (b *Service) BuildImage(ctx context.Context, req types.BuildRequest, progre
 			return nil, fmt.Errorf("failed to wait for Docker BuildKit: %w", waitErr)
 		}
 
-		return buildSvc.buildWithBuildkitSession(buildCtx, req, progressWriter, providerName, &buildSession{
+		return buildSvc.buildWithBuildkitSession(buildCtx, req, fsInput, progressWriter, providerName, &buildSession{
 			Client: bk,
 			Close: func(_ error) error {
 				return bk.Close()
@@ -128,7 +133,7 @@ func (b *Service) BuildImage(ctx context.Context, req types.BuildRequest, progre
 		return nil, err
 	}
 
-	return buildSvc.buildWithBuildkitSession(buildCtx, req, progressWriter, providerName, providerSession)
+	return buildSvc.buildWithBuildkitSession(buildCtx, req, fsInput, progressWriter, providerName, providerSession)
 }
 
 func (b *Service) withCachedRegistryAuth() *Service {
@@ -147,6 +152,7 @@ func (b *Service) withCachedRegistryAuth() *Service {
 func (b *Service) buildWithBuildkitSession(
 	ctx context.Context,
 	req types.BuildRequest,
+	fsInput buildFilesystemInput,
 	progressWriter io.Writer,
 	providerName string,
 	bkSession *buildSession,
@@ -158,7 +164,7 @@ func (b *Service) buildWithBuildkitSession(
 		}
 	}()
 
-	solveOpt, waitLoad, cleanupSolveOpt, err := b.buildSolveOpt(ctx, req, providerName)
+	solveOpt, waitLoad, cleanupSolveOpt, err := b.buildSolveOptWithFS(ctx, req, fsInput, providerName)
 	if err != nil {
 		buildErr = err
 		return nil, err

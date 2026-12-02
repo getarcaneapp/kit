@@ -1,22 +1,34 @@
 package api
 
 import (
+	"cmp"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/moby/buildkit/frontend/dockerfile/parser"
 
+	"kit.getarcane.app"
 	"kit.getarcane.app/builds/types"
 )
 
 func requiresDirectLocalBuildkitSession(req types.BuildRequest) (bool, error) {
-	fsInput, err := prepareBuildFilesystemInput(req)
-	if err != nil {
-		return false, err
+	if strings.TrimSpace(req.DockerfileInline) != "" {
+		return dockerfileRequiresDirectBuildkitSession(req.DockerfileInline)
 	}
 
+	contextDir := filepath.Clean(req.ContextDir)
+	dockerfilePath := cmp.Or(strings.TrimSpace(req.Dockerfile), "Dockerfile")
+	fullDockerfilePath := kit.Ternary(filepath.IsAbs(dockerfilePath), dockerfilePath, filepath.Join(contextDir, dockerfilePath))
+
+	return requiresDirectLocalBuildkitSessionForInput(buildFilesystemInput{
+		fullDockerfilePath: fullDockerfilePath,
+	})
+}
+
+func requiresDirectLocalBuildkitSessionForInput(fsInput buildFilesystemInput) (bool, error) {
 	if fsInput.dockerfileInline != "" {
 		return dockerfileRequiresDirectBuildkitSession(fsInput.dockerfileInline)
 	}

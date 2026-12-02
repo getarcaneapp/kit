@@ -36,18 +36,18 @@ import (
 
 type (
 	dockerBuildInput struct {
-		buildArgs map[string]*string
-		labels    map[string]string
-		buildFilesystemInput
+		buildArgs   map[string]*string
+		labels      map[string]string
 		platform    string
 		networkMode string
 		isolation   string
 		cacheFrom   []string
 		ulimits     []*dockercontainer.Ulimit
 		extraHosts  []string
-		shmSize     int64
-		noCache     bool
-		pullParent  bool
+		buildFilesystemInput
+		shmSize    int64
+		noCache    bool
+		pullParent bool
 	}
 
 	buildFilesystemInput struct {
@@ -55,7 +55,9 @@ type (
 		fullDockerfilePath   string
 		relDockerfile        string
 		dockerfileInline     string
+		dockerignorePatterns []string
 		dockerfileOutsideCtx bool
+		dockerignoreLoaded   bool
 	}
 )
 
@@ -105,21 +107,33 @@ func prepareBuildFilesystemInput(req types.BuildRequest) (buildFilesystemInput, 
 	fullDockerfilePath := kit.Ternary(filepath.IsAbs(dockerfilePath), dockerfilePath, filepath.Join(contextDir, dockerfilePath))
 
 	relDockerfile, relErr := filepath.Rel(contextDir, fullDockerfilePath)
-	dockerfileOutsideCtx, err := func() (bool, error) {
-		if relErr != nil || !filepath.IsLocal(relDockerfile) {
-			return true, nil
+	var (
+		dockerfileOutsideCtx bool
+		dockerignorePatterns []string
+		dockerignoreLoaded   bool
+	)
+	if relErr != nil || !filepath.IsLocal(relDockerfile) {
+		dockerfileOutsideCtx = true
+	} else {
+		var err error
+		dockerignorePatterns, err = readDockerignore(contextDir)
+		if err != nil {
+			return buildFilesystemInput{}, err
 		}
-		return dockerfileExcludedByDockerignore(contextDir, relDockerfile)
-	}()
-	if err != nil {
-		return buildFilesystemInput{}, err
+		dockerignoreLoaded = true
+		dockerfileOutsideCtx, err = dockerfileExcludedByPatterns(dockerignorePatterns, relDockerfile)
+		if err != nil {
+			return buildFilesystemInput{}, err
+		}
 	}
 
 	return buildFilesystemInput{
 		contextDir:           contextDir,
 		fullDockerfilePath:   fullDockerfilePath,
 		relDockerfile:        kit.Ternary(dockerfileOutsideCtx, filepath.Base(fullDockerfilePath), filepath.ToSlash(relDockerfile)),
+		dockerignorePatterns: dockerignorePatterns,
 		dockerfileOutsideCtx: dockerfileOutsideCtx,
+		dockerignoreLoaded:   dockerignoreLoaded,
 	}, nil
 }
 
@@ -128,7 +142,10 @@ func prepareDockerBuildInput(req types.BuildRequest) (dockerBuildInput, bool, er
 	if err != nil {
 		return dockerBuildInput{}, false, err
 	}
+	return prepareDockerBuildInputWithFS(req, fsInput)
+}
 
+func prepareDockerBuildInputWithFS(req types.BuildRequest, fsInput buildFilesystemInput) (dockerBuildInput, bool, error) {
 	if len(req.Platforms) > 1 {
 		return dockerBuildInput{}, true, &types.DockerBuildMultiPlatformUnsupportedError{}
 	}
@@ -188,9 +205,13 @@ func readStagedDockerfile(input buildFilesystemInput) (string, []byte, os.FileMo
 // input.contextDir, injecting an inline or outside-context Dockerfile into the
 // tar stream without copying the context directory to disk.
 func openDockerBuildContext(input buildFilesystemInput) (io.ReadCloser, string, error) {
-	excludes, err := readDockerignore(input.contextDir)
-	if err != nil {
-		return nil, "", fmt.Errorf("failed to create build context: %w", err)
+	excludes := input.dockerignorePatterns
+	if !input.dockerignoreLoaded {
+		var err error
+		excludes, err = readDockerignore(input.contextDir)
+		if err != nil {
+			return nil, "", fmt.Errorf("failed to create build context: %w", err)
+		}
 	}
 
 	buildContext, err := archive.TarWithOptions(input.contextDir, &archive.TarOptions{ExcludePatterns: excludes})
@@ -352,13 +373,13 @@ func buildDockerImageOptions(
 	}, nil
 }
 
-func (b *Service) buildWithDocker(ctx context.Context, req types.BuildRequest, progressWriter io.Writer) (*types.BuildResult, error) {
+func (b *Service) buildWithDocker(ctx context.Context, req types.BuildRequest, fsInput buildFilesystemInput, progressWriter io.Writer) (*types.BuildResult, error) {
 	dockerClient, err := b.dockerClientProvider.GetClient(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to Docker: %w", err)
 	}
 
-	input, _, err := prepareDockerBuildInput(req)
+	input, _, err := prepareDockerBuildInputWithFS(req, fsInput)
 	if err != nil {
 		return nil, err
 	}
@@ -411,22 +432,14 @@ func readDockerignore(contextDir string) ([]string, error) {
 	return patterns, nil
 }
 
-func newDockerignoreMatcher(contextDir string) (*patternmatcher.PatternMatcher, bool, error) {
-	patterns, err := readDockerignore(contextDir)
-	if err != nil {
-		return nil, false, err
+func dockerfileExcludedByPatterns(patterns []string, dockerfilePath string) (bool, error) {
+	if len(patterns) == 0 {
+		return false, nil
 	}
+
 	matcher, err := patternmatcher.New(patterns)
 	if err != nil {
-		return nil, false, fmt.Errorf("invalid .dockerignore: %w", err)
-	}
-	return matcher, len(patterns) > 0, nil
-}
-
-func dockerfileExcludedByDockerignore(contextDir, dockerfilePath string) (bool, error) {
-	matcher, hasPatterns, err := newDockerignoreMatcher(contextDir)
-	if err != nil || !hasPatterns {
-		return false, err
+		return false, fmt.Errorf("invalid .dockerignore: %w", err)
 	}
 
 	relDockerfile := filepath.ToSlash(filepath.Clean(dockerfilePath))
@@ -440,4 +453,12 @@ func dockerfileExcludedByDockerignore(contextDir, dockerfilePath string) (bool, 
 	}
 
 	return excluded, nil
+}
+
+func dockerfileExcludedByDockerignore(contextDir, dockerfilePath string) (bool, error) {
+	patterns, err := readDockerignore(contextDir)
+	if err != nil {
+		return false, err
+	}
+	return dockerfileExcludedByPatterns(patterns, dockerfilePath)
 }
