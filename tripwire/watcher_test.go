@@ -1099,3 +1099,29 @@ func TestRootReplacedByFileIsLostUntilItIsADirectoryAgain(t *testing.T) {
 		t.Error("restoring a root should emit a resync batch")
 	}
 }
+
+func TestSharedSymlinkAcrossRelativeAndAbsoluteRoots(t *testing.T) {
+	parent := t.TempDir()
+	t.Chdir(parent)
+	mkdir(t, parent, "rel")
+	absRoot := mkdir(t, parent, "abs")
+	target := mkdir(t, parent, "shared")
+	symlink(t, filepath.Join("..", "shared"), filepath.Join(parent, "rel", "link"))
+	symlink(t, target, filepath.Join(absRoot, "link"))
+
+	rec := &recorder[string]{batches: make(chan Batch[string], 64)}
+	start(t, Config[string]{
+		Roots:          []string{"rel", absRoot},
+		Key:            composeKey,
+		OnBatch:        rec.onBatch,
+		Debounce:       fastDebounce,
+		FollowSymlinks: true,
+	})
+
+	if err := os.Remove(filepath.Join(parent, "rel", "link")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, target, "compose.yaml")
+	rec.until(t, "removing the relative root's link must keep the absolute root's watch alive",
+		hasKey(filepath.Join(absRoot, "link", "compose.yaml")))
+}

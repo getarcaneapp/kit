@@ -93,18 +93,13 @@ func within(path, dir string) bool {
 	return path == dir || strings.HasPrefix(path, withSep(dir))
 }
 
-// resolveRealPath evaluates symlinks in path and returns both the symlink-free
-// path and its absolute form.
-func resolveRealPath(path string) (resolved, full string, err error) {
-	resolved, err = filepath.EvalSymlinks(path)
+// resolveRealPath evaluates symlinks in path and returns its absolute form.
+func resolveRealPath(path string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
-	full, err = filepath.Abs(resolved)
-	if err != nil {
-		return "", "", err
-	}
-	return resolved, full, nil
+	return filepath.Abs(resolved)
 }
 
 // logical maps a real path to its logical path under a root. It costs one
@@ -175,7 +170,7 @@ func (t *tree) subscribe(fsw *fsnotify.Watcher, i int) error {
 		return err
 	}
 	t.track(root.path)
-	_, full, err := resolveRealPath(root.path)
+	full, err := resolveRealPath(root.path)
 	if err != nil {
 		t.unwatch(fsw, root.path)
 		return err
@@ -244,7 +239,7 @@ func (t *tree) dirTarget(path string) (string, bool) {
 	case !t.follow || info.Mode()&fs.ModeSymlink == 0:
 		return "", false
 	}
-	resolved, full, err := resolveRealPath(path)
+	full, err := resolveRealPath(path)
 	if err != nil {
 		return "", false
 	}
@@ -253,11 +248,11 @@ func (t *tree) dirTarget(path string) (string, bool) {
 			return "", false
 		}
 	}
-	info, err = os.Stat(resolved)
+	info, err = os.Stat(full)
 	if err != nil || !info.IsDir() {
 		return "", false
 	}
-	return resolved, true
+	return full, true
 }
 
 // walk subscribes start and every directory below it, iteratively. The start
