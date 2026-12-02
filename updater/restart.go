@@ -67,7 +67,7 @@ func (s *Service) RestartContainersUsingOldImages(ctx context.Context, targets R
 		name := containerSummaryName(summary)
 		if (proxy != "" && isExcluded(map[string]bool{proxy: true}, summary.ID, summary.Names...)) || (optedOut && !targets.IgnoreSettingsExclusions) ||
 			policy.UnmanagedReason(summary.Labels) != "" ||
-			(policy.IsSwarmTask(summary.Labels) && !policy.IsSelfUpdateTarget(summary.Labels)) {
+			(policy.IsSwarmTask(summary.Labels) && !s.isSelfUpdateCandidate(summary.ID, summary.Labels)) {
 			continue
 		}
 
@@ -167,7 +167,13 @@ func (s *Service) restartRank(scan *restartScan, candidate deps.ContainerWithDep
 	if config := kit.FromPtr(kit.FromPtr(scan.plansByName[candidate.Name]).inspect).Config; config != nil {
 		labels = config.Labels
 	}
-	return kit.Ternary(s.config.LabelPolicy.IsAgent(labels), 1, kit.Ternary(s.config.LabelPolicy.IsServer(labels), 2, 0))
+	if s.config.LabelPolicy.IsAgent(labels) {
+		return 1
+	}
+	if s.config.LabelPolicy.IsServer(labels) || s.isSelfUpdateCandidate(candidate.Container.ID, labels) {
+		return 2
+	}
+	return 0
 }
 
 // partitionRestartUnits splits scan containers into units joined by dependencies, Compose project, or a

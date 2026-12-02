@@ -198,7 +198,7 @@ func (s *Service) usedImages(ctx context.Context, exclusions exclusionPolicy) (m
 	for _, summary := range listResult.Items {
 		if (exclusions == enforceSettingsExclusions && (isExcluded(excluded, summary.ID, summary.Names...) || policy.IsUpdateDisabled(summary.Labels))) ||
 			policy.UnmanagedReason(summary.Labels) != "" ||
-			(policy.IsSwarmTask(summary.Labels) && !policy.IsSelfUpdateTarget(summary.Labels)) {
+			(policy.IsSwarmTask(summary.Labels) && !s.isSelfUpdateCandidate(summary.ID, summary.Labels)) {
 			continue
 		}
 		if imageRef := refs.NormalizeImageUpdateRef(summary.Image); imageRef != "" && !refs.IsImageIDLikeReference(summary.Image) {

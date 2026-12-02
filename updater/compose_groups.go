@@ -28,7 +28,7 @@ func (s *Service) buildComposeGroups(ctx context.Context, sorted []deps.Containe
 		plan := kit.FromPtr(plansByName[candidate.Name])
 		labels := kit.FromPtr(kit.FromPtr(plan.inspect).Config).Labels
 		projectName, serviceName := docker.ComposeProjectLabel(labels), docker.ComposeServiceLabel(labels)
-		if plan.newRef == "" || kit.FromPtr(plan.inspect).Config == nil || s.config.LabelPolicy.IsSelfUpdateTarget(labels) || projectName == "" || serviceName == "" {
+		if plan.newRef == "" || kit.FromPtr(plan.inspect).Config == nil || s.isSelfUpdateCandidate(plan.cnt.ID, labels) || projectName == "" || serviceName == "" {
 			continue
 		}
 		project, err := s.config.ProjectUpdater.ProjectByComposeName(ctx, projectName)

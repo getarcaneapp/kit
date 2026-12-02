@@ -74,7 +74,8 @@ func (f *targetedDocker) handler(t *testing.T) http.HandlerFunc {
 			var summaries []container.Summary
 			for _, cnt := range f.containers {
 				filter := r.URL.Query().Get("filters")
-				if filter != "" && !strings.Contains(filter, docker.ComposeServiceLabelKey+"="+cnt.Config.Labels[docker.ComposeServiceLabelKey]) {
+				service := cnt.Config.Labels[docker.ComposeServiceLabelKey]
+				if filter != "" && (service == "" || !strings.Contains(filter, docker.ComposeServiceLabelKey+"="+service)) {
 					continue
 				}
 				state := container.StateExited
@@ -656,4 +657,55 @@ func TestPartitionRestartUnits(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestApplyPendingTargetedSelfContainerIDExcludedFromComposeAndRunsLast(t *testing.T) {
+	self := newTargetedContainer("self-id", "1.x")
+	self.Config.Labels[docker.ComposeProjectLabelKey] = "stack"
+	self.Config.Labels[docker.ComposeServiceLabelKey] = "server"
+	sibling := newTargetedContainer("sibling-id", "1.x")
+	sibling.Config.Labels[docker.ComposeProjectLabelKey] = "stack"
+	sibling.Config.Labels[docker.ComposeServiceLabelKey] = "worker"
+	other := newTargetedContainer("other-id", "1.x")
+
+	fixture := &targetedDocker{
+		containers: []container.InspectResponse{self, sibling, other},
+		created:    map[string]string{},
+	}
+	adapter := &targetedComposeAdapter{
+		fakeProjectUpdater: fakeProjectUpdater{projects: map[string]ComposeProject{"stack": {ID: "project-stack"}}},
+		fixture:            fixture,
+	}
+	var ops []string
+	selfUpdater := &recordingSelfUpdater{operations: &ops}
+	puller := &fakePuller{after: func(ref string) { ops = append(ops, "pull:"+ref) }}
+	store := NewMemoryPendingStore(
+		targetedPending("self-id", "1.2.0"),
+		targetedPending("sibling-id", "1.3.0"),
+		targetedPending("other-id", "1.4.0"),
+	)
+	service := newServiceForTest(t, Config{
+		DockerClientProvider: &fakeDockerClientProvider{client: newDockerClientForHandler(t, fixture.handler(t))},
+		PendingStore:         store,
+		ImagePuller:          puller,
+		ProjectUpdater:       adapter,
+		SelfUpdater:          selfUpdater,
+		SelfContainerID:      "self-id",
+	})
+
+	result, err := service.ApplyPending(t.Context(), Options{})
+	if err != nil || result.Failed != 0 || result.Updated != 3 {
+		t.Fatalf("ApplyPending() = %+v, %v", result, err)
+	}
+	if _, included := adapter.changes["server"]; included {
+		t.Fatalf("self container included in Compose group changes: %#v", adapter.changes)
+	}
+	if _, ok := adapter.changes["worker"]; !ok {
+		t.Fatalf("sibling Compose service missing from changes: %#v", adapter.changes)
+	}
+	if len(selfUpdater.targets) != 1 || selfUpdater.targets[0].ContainerID != "self-id" {
+		t.Fatalf("selfUpdater.targets = %#v, want self-id", selfUpdater.targets)
+	}
+	// The standalone unit (other-id) must pull before the self-update unit triggers.
+	assertOperationsInOrder(t, ops, []string{"pull:docker.io/library/app:1.4.0", "self-update:self-id"})
 }
