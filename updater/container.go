@@ -73,6 +73,9 @@ func (s *Service) UpdateContainer(ctx context.Context, containerID string, opts 
 		return out, err
 	}
 	reason := s.containerEligibility(inspect, excluded, exclusionPolicy(!opts.IgnoreSettingsExclusions))
+	if proxy := dockerProxyContainerName(dockerClient.DaemonHost()); reason == "" && proxy != "" && isExcluded(map[string]bool{proxy: true}, target.ID, target.Names...) {
+		reason = "docker proxy container"
+	}
 	if reason == "" && refs.IsImmutableReference(inspect.Config.Image) {
 		reason = "immutable image reference"
 	}

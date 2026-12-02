@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -15,6 +17,7 @@ import (
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/image"
 	"github.com/moby/moby/api/types/network"
+	"github.com/moby/moby/client"
 
 	"kit.getarcane.app/updater/labels"
 	"kit.getarcane.app/updater/refs"
@@ -1052,4 +1055,48 @@ func TestStopAndRenameRestartsContainerOnRenameFailureAndSurvivesCancel(t *testi
 		t.Fatalf("stopAndRenameStandaloneContainer() error = %v, want rename error with rollback succeeded", err)
 	}
 	assertOperationsInOrder(t, operations, []string{"stop:old-id", "rename:old-id", "start:old-id"})
+}
+
+func TestUpdateContainerSkipsDockerSocketProxy(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch dockerAPIPath(r.URL.Path) {
+		case "/containers/proxy-id/json":
+			writeDockerJSON(t, w, container.InspectResponse{
+				ID:     "proxy-id",
+				Name:   "/docker-socket-proxy",
+				Image:  "sha256:proxy-old",
+				State:  &container.State{Running: true},
+				Config: &container.Config{Image: "tecnativa/docker-socket-proxy:latest"},
+			})
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	dockerClient, err := client.New(
+		client.WithHost("tcp://docker-socket-proxy:2375"),
+		client.WithAPIVersion("1.41"),
+		client.WithDialContext(func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
+		}),
+	)
+	if err != nil {
+		t.Fatalf("new docker client: %v", err)
+	}
+	t.Cleanup(func() { _ = dockerClient.Close() })
+
+	puller := &fakePuller{}
+	service := newServiceForTest(t, Config{
+		DockerClientProvider: &fakeDockerClientProvider{client: dockerClient},
+		ImagePuller:          puller,
+	})
+	res, err := service.UpdateContainer(t.Context(), "proxy-id", Options{})
+	if err != nil {
+		t.Fatalf("UpdateContainer() error = %v", err)
+	}
+	if res.Skipped != 1 || res.Updated != 0 || len(puller.pulled) != 0 {
+		t.Fatalf("UpdateContainer() = %+v, pulled=%v, want skipped without pull", res, puller.pulled)
+	}
 }
