@@ -54,6 +54,7 @@ func (s *Service) applyTargetedRecords(ctx context.Context, records []ImageUpdat
 	proxy := dockerProxyContainerName(dockerClient.DaemonHost())
 	plansByName, markedForRestart := map[string]*restartPlan{}, map[string]bool{}
 	projects := composeProjectCache{}
+	summaryRefs := normalizedRunningImageRefs(listed.Items, records)
 	var containers []deps.ContainerWithDeps
 	states := make([]targetedRecord, 0, len(records))
 	for _, record := range records {
@@ -61,7 +62,7 @@ func (s *Service) applyTargetedRecords(ctx context.Context, records []ImageUpdat
 			continue
 		}
 		state, planned, collectErr := s.collectTargetRecord(
-			ctx, inspect, listed.Items, proxy, record, excluded, exclusionPolicy(!opts.IgnoreSettingsExclusions), plansByName, markedForRestart, projects, out,
+			ctx, inspect, listed.Items, summaryRefs, proxy, record, excluded, exclusionPolicy(!opts.IgnoreSettingsExclusions), plansByName, markedForRestart, projects, out,
 		)
 		if collectErr != nil {
 			return collectErr
@@ -174,11 +175,25 @@ func (s *Service) collectImplicitCandidates(
 	return implicit
 }
 
+func normalizedRunningImageRefs(containers []container.Summary, records []ImageUpdateRecord) []string {
+	if !slices.ContainsFunc(records, func(record ImageUpdateRecord) bool { return record.NeedsUpdate() && record.ContainerID == "" }) {
+		return nil
+	}
+	summaryRefs := make([]string, len(containers))
+	for i, cnt := range containers {
+		if cnt.State == container.StateRunning && !refs.IsImageIDLikeReference(cnt.Image) {
+			summaryRefs[i] = refs.NormalizeImageUpdateRef(cnt.Image)
+		}
+	}
+	return summaryRefs
+}
+
 // collectTargetRecord plans every running container record targets and reports the ones it must reject.
 func (s *Service) collectTargetRecord(
 	ctx context.Context,
 	inspectContainer func(id string) (container.InspectResponse, error),
 	containers []container.Summary,
+	summaryRefs []string,
 	proxy string,
 	record ImageUpdateRecord,
 	excluded map[string]bool,
@@ -192,11 +207,12 @@ func (s *Service) collectTargetRecord(
 	var planned []deps.ContainerWithDeps
 	failed := false
 	recordRef := refs.NormalizeImageUpdateRef(record.ImageRef())
-	for _, cnt := range containers {
+	for i, cnt := range containers {
+		if cnt.State != container.StateRunning || (record.ContainerID != "" && record.ContainerID != cnt.ID) {
+			continue
+		}
 		// The summary's image ref, unless Docker reports an image ID for a moved tag, already rules most containers out.
-		summaryRef := refs.NormalizeImageUpdateRef(cnt.Image)
-		if cnt.State != container.StateRunning || (record.ContainerID != "" && record.ContainerID != cnt.ID) ||
-			(record.ContainerID == "" && summaryRef != "" && !refs.IsImageIDLikeReference(cnt.Image) && summaryRef != recordRef) {
+		if record.ContainerID == "" && len(summaryRefs) == len(containers) && summaryRefs[i] != "" && summaryRefs[i] != recordRef {
 			continue
 		}
 		name := containerSummaryName(cnt)
