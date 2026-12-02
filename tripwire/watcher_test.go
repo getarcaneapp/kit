@@ -1151,3 +1151,33 @@ func TestWatchesDotRootAndSubdirectories(t *testing.T) {
 	rec.until(t, "changes in a newly created subdir under . should be reported",
 		hasKey(".|"+filepath.Join("fresh", "compose.yaml")))
 }
+
+func TestSiblingSymlinksInSameRootPreserveFallbackAndDepth(t *testing.T) {
+	root := t.TempDir()
+	target := mkdir(t, t.TempDir(), "shared")
+	sub := mkdir(t, target, "sub")
+	// z/b sorts after a so a LIFO walk visits the deeper link first.
+	symlink(t, target, filepath.Join(root, "a"))
+	symlink(t, target, filepath.Join(mkdir(t, root, "z"), "b"))
+
+	rec := &recorder[string]{batches: make(chan Batch[string], 64)}
+	start(t, Config[string]{
+		Roots:          []string{root},
+		Key:            composeKey,
+		OnBatch:        rec.onBatch,
+		Debounce:       fastDebounce,
+		MaxDepth:       2,
+		FollowSymlinks: true,
+	})
+
+	write(t, sub, "compose.yaml")
+	rec.until(t, "shallower sibling symlink must watch subdirectories within MaxDepth",
+		hasKey(filepath.Join(root, "a", "sub", "compose.yaml")))
+
+	if err := os.Remove(filepath.Join(root, "z", "b")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, target, "docker-compose.yml")
+	rec.until(t, "removing the first-walked sibling link must keep the target watched",
+		hasKey(filepath.Join(root, "a", "docker-compose.yml")))
+}

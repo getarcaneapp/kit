@@ -48,12 +48,20 @@ type (
 
 	// frame is one directory waiting to be walked.
 	frame struct {
-		dir     string
-		logical string
-		depth   int
+		ancestors *ancestor
+		dir       string
+		logical   string
+		depth     int
 		// link marks a followed symlink target; it becomes an alias once the
 		// walk knows it isn't a cycle.
 		link bool
+	}
+
+	// ancestor is an immutable chain of directory identities on the current
+	// walk branch, used to stop symlink cycles without skipping sibling links.
+	ancestor struct {
+		prev *ancestor
+		id   fileID
 	}
 
 	// emitFunc receives the non-directory entries found while walking a newly
@@ -219,10 +227,11 @@ func (t *tree) attach(ctx context.Context, fsw *fsnotify.Watcher, realPath, logi
 		return
 	}
 	start := frame{
-		dir:     target,
-		logical: logical,
-		depth:   d,
-		link:    target != realPath,
+		ancestors: t.ancestors(logical),
+		dir:       target,
+		logical:   logical,
+		depth:     d,
+		link:      target != realPath,
 	}
 	if err := t.walk(ctx, fsw, start, emit); err != nil {
 		t.log.WarnContext(ctx, "tripwire: failed to watch new directory", "path", realPath, "error", err)
@@ -265,7 +274,7 @@ func (t *tree) dirTarget(path string) (string, bool) {
 // the root subscription. Only an unreadable start directory at depth 0 or a
 // done ctx is returned as an error.
 func (t *tree) walk(ctx context.Context, fsw *fsnotify.Watcher, start frame, emit emitFunc) error {
-	visited := map[fileID]struct{}{}
+	minDepth := map[fileID]int{}
 	stack := []frame{start}
 	for len(stack) > 0 {
 		if err := ctx.Err(); err != nil {
@@ -274,20 +283,31 @@ func (t *tree) walk(ctx context.Context, fsw *fsnotify.Watcher, start frame, emi
 		f := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 
+		var nextAncestors *ancestor
+		skipWalk := false
 		if t.follow {
-			already, err := t.seen(visited, f.dir)
+			id, err := identify(f.dir)
 			if err != nil {
 				if f.depth == 0 {
 					return err
 				}
 				continue
 			}
-			if already {
+			if f.ancestors.has(id) {
 				continue
+			}
+			nextAncestors = &ancestor{prev: f.ancestors, id: id}
+			if prev, ok := minDepth[id]; ok && f.depth >= prev {
+				skipWalk = true
+			} else {
+				minDepth[id] = f.depth
 			}
 		}
 		if f.link {
 			t.alias(f.dir, f.logical)
+		}
+		if skipWalk {
+			continue
 		}
 		if f.depth > 0 {
 			t.watch(ctx, fsw, f.dir)
@@ -307,6 +327,7 @@ func (t *tree) walk(ctx context.Context, fsw *fsnotify.Watcher, start frame, emi
 			}
 			continue
 		}
+		f.ancestors = nextAncestors
 		for _, entry := range entries {
 			if next, ok := t.child(f, entry, leaf, emit); ok {
 				stack = append(stack, next)
@@ -342,17 +363,23 @@ func (t *tree) child(parent frame, entry fs.DirEntry, leaf bool, emit emitFunc) 
 
 	switch {
 	case entry.IsDir():
-		return frame{dir: realPath, logical: logical, depth: parent.depth + 1}, !leaf && !t.skip(name)
+		return frame{
+			ancestors: parent.ancestors,
+			dir:       realPath,
+			logical:   logical,
+			depth:     parent.depth + 1,
+		}, !leaf && !t.skip(name)
 	case t.follow && entry.Type()&fs.ModeSymlink != 0:
 		if target, ok := t.dirTarget(realPath); ok {
 			if leaf || t.skip(name) {
 				return frame{}, false
 			}
 			return frame{
-				dir:     target,
-				logical: logical,
-				depth:   parent.depth + 1,
-				link:    true,
+				ancestors: parent.ancestors,
+				dir:       target,
+				logical:   logical,
+				depth:     parent.depth + 1,
+				link:      true,
 			}, true
 		}
 	}
@@ -362,18 +389,42 @@ func (t *tree) child(parent frame, entry fs.DirEntry, leaf bool, emit emitFunc) 
 	return frame{}, false
 }
 
-// seen records the directory's identity and reports whether it was already
-// walked, which breaks symlink cycles.
-func (t *tree) seen(visited map[fileID]struct{}, path string) (bool, error) {
-	id, err := identify(path)
-	if err != nil {
-		return false, err
+func (a *ancestor) has(id fileID) bool {
+	for ; a != nil; a = a.prev {
+		if a.id == id {
+			return true
+		}
 	}
-	if _, ok := visited[id]; ok {
-		return true, nil
+	return false
+}
+
+// ancestors returns the directory identities between logical's parent and its
+// root, so a dynamically attached symlink that loops back to an ancestor is
+// recognised as a cycle.
+func (t *tree) ancestors(logical string) *ancestor {
+	if !t.follow {
+		return nil
 	}
-	visited[id] = struct{}{}
-	return false, nil
+	i, _ := t.locate(logical)
+	if i < 0 {
+		return nil
+	}
+	root := t.roots[i].path
+	var chain *ancestor
+	for dir := filepath.Dir(logical); within(dir, root); {
+		if id, err := identify(dir); err == nil {
+			chain = &ancestor{prev: chain, id: id}
+		}
+		if dir == root {
+			break
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return chain
 }
 
 func (t *tree) watch(ctx context.Context, fsw *fsnotify.Watcher, path string) {
