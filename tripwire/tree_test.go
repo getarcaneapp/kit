@@ -2,9 +2,11 @@ package tripwire
 
 import (
 	"errors"
+	"math"
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 )
 
 func testTree(roots ...string) *tree {
@@ -164,5 +166,38 @@ func TestConfigResolveDefaults(t *testing.T) {
 		t.Errorf("Backoff = %+v", cfg.Backoff)
 	case cfg.OnBatch == nil || cfg.SkipDir == nil || cfg.Logger == nil:
 		t.Error("nil defaults left unresolved")
+	}
+}
+
+func TestConfigResolveClampsNegativeAndOverflow(t *testing.T) {
+	neg := Config[string]{
+		Key:      PathOf,
+		Debounce: -time.Second,
+		MaxDelay: -time.Second,
+		Backoff: Backoff{
+			Initial: -time.Second,
+			Max:     -time.Second,
+		},
+	}.resolve()
+	if neg.Debounce != defaultDebounce || neg.MaxDelay != defaultMaxDelayFactor*defaultDebounce {
+		t.Errorf("negative debounce/maxDelay resolved to %v / %v", neg.Debounce, neg.MaxDelay)
+	}
+	if neg.Backoff != (Backoff{Initial: defaultBackoffInitial, Max: defaultBackoffMax}) {
+		t.Errorf("negative backoff resolved to %+v", neg.Backoff)
+	}
+
+	huge := Config[string]{
+		Key:      PathOf,
+		Debounce: time.Duration(math.MaxInt64 / 2),
+		Backoff: Backoff{
+			Initial: time.Duration(math.MaxInt64/2) + 1,
+			Max:     time.Duration(math.MaxInt64),
+		},
+	}.resolve()
+	if huge.MaxDelay != time.Duration(math.MaxInt64) {
+		t.Errorf("huge MaxDelay = %v, want MaxInt64", huge.MaxDelay)
+	}
+	if got := huge.Backoff.next(huge.Backoff.Initial); got != huge.Backoff.Max {
+		t.Errorf("Backoff.next overflowed: got %v, want %v", got, huge.Backoff.Max)
 	}
 }

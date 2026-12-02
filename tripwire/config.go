@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"math"
 	"path/filepath"
 	"slices"
 	"time"
@@ -69,7 +70,11 @@ const (
 
 // resolve returns cfg with every default filled in.
 func (c Config[K]) resolve() Config[K] {
-	debounce := cmp.Or(c.Debounce, defaultDebounce)
+	debounce := defaultDuration(c.Debounce, defaultDebounce)
+	defaultMaxDelay := time.Duration(math.MaxInt64)
+	if debounce <= math.MaxInt64/defaultMaxDelayFactor {
+		defaultMaxDelay = defaultMaxDelayFactor * debounce
+	}
 	onBatch := c.OnBatch
 	if onBatch == nil {
 		onBatch = func(context.Context, Batch[K]) {}
@@ -85,7 +90,7 @@ func (c Config[K]) resolve() Config[K] {
 		Logger:         cmp.Or(c.Logger, slog.Default()),
 		Backoff:        c.Backoff.resolve(),
 		Debounce:       debounce,
-		MaxDelay:       max(cmp.Or(c.MaxDelay, defaultMaxDelayFactor*debounce), debounce),
+		MaxDelay:       max(defaultDuration(c.MaxDelay, defaultMaxDelay), debounce),
 		MaxDepth:       max(c.MaxDepth, 0),
 		FollowSymlinks: c.FollowSymlinks,
 	}
@@ -123,9 +128,24 @@ func (c Config[K]) roots() ([]string, error) {
 }
 
 func (b Backoff) resolve() Backoff {
-	initial := cmp.Or(b.Initial, defaultBackoffInitial)
+	initial := defaultDuration(b.Initial, defaultBackoffInitial)
 	return Backoff{
 		Initial: initial,
-		Max:     max(cmp.Or(b.Max, defaultBackoffMax), initial),
+		Max:     max(defaultDuration(b.Max, defaultBackoffMax), initial),
 	}
+}
+
+// next doubles delay without overflowing int64, capped at b.Max.
+func (b Backoff) next(delay time.Duration) time.Duration {
+	if delay >= b.Max/2 {
+		return b.Max
+	}
+	return delay * 2
+}
+
+func defaultDuration(d, fallback time.Duration) time.Duration {
+	if d <= 0 {
+		return fallback
+	}
+	return d
 }

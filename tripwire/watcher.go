@@ -223,7 +223,7 @@ func (w *Watcher[K]) run(ctx context.Context, fsw *fsnotify.Watcher, t *tree) {
 				w.schedule(timer, p)
 			}
 			if len(t.lost) > 0 {
-				delay = min(delay*2, w.cfg.Backoff.Max)
+				delay = w.cfg.Backoff.next(delay)
 				retry.Reset(delay)
 			}
 		}
@@ -425,7 +425,7 @@ func (w *Watcher[K]) reopen(ctx context.Context, old *fsnotify.Watcher, t *tree)
 			if !sleep(ctx, delay) {
 				return old, false
 			}
-			delay = min(delay*2, w.cfg.Backoff.Max)
+			delay = w.cfg.Backoff.next(delay)
 		}
 		fsw, err := fsnotify.NewBufferedWatcher(eventBuffer)
 		if err == nil {
