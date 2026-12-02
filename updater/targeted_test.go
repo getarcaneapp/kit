@@ -860,3 +860,26 @@ func TestApplyPendingTargetedContinuesClearingAfterClearError(t *testing.T) {
 		t.Fatalf("pending = %#v, want only failed-to-clear record one remaining", pending)
 	}
 }
+
+func TestApplyPendingTargetedSkipsInspectingIneligibleImplicitCandidates(t *testing.T) {
+	disabled := newTargetedContainer("disabled", "1.x")
+	disabled.Config.Labels[labels.LabelUpdater] = "false"
+	fixture := &targetedDocker{
+		containers: []container.InspectResponse{newTargetedContainer("one", "1.x"), disabled},
+		created:    map[string]string{},
+		inspects:   map[string]int{},
+	}
+	service := newServiceForTest(t, Config{
+		DockerClientProvider: &fakeDockerClientProvider{client: newDockerClientForHandler(t, fixture.handler(t))},
+		PendingStore:         NewMemoryPendingStore(targetedPending("one", "1.2.0")),
+		ImagePuller:          &fakePuller{},
+	})
+
+	result, err := service.ApplyPending(t.Context(), Options{})
+	if err != nil || result.Updated != 1 || result.Failed != 0 {
+		t.Fatalf("ApplyPending() = %+v, %v", result, err)
+	}
+	if fixture.inspects["disabled"] != 0 {
+		t.Fatalf("inspects[disabled] = %d, want 0 for ineligible non-target container", fixture.inspects["disabled"])
+	}
+}

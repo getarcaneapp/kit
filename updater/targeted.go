@@ -161,7 +161,8 @@ func (s *Service) collectImplicitCandidates(
 	var implicit []deps.ContainerWithDeps
 	for _, cnt := range listed {
 		name := containerSummaryName(cnt)
-		if _, planned := plansByName[name]; planned || cnt.State != container.StateRunning || name == proxy {
+		if _, planned := plansByName[name]; planned || cnt.State != container.StateRunning || name == proxy ||
+			s.eligibilityReason(cnt.ID, cnt.Names, cnt.Labels, excluded, enforceSettingsExclusions) != "" {
 			continue
 		}
 		inspected, inspectErr := inspect(cnt.ID)
