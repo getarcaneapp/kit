@@ -34,6 +34,8 @@ type (
 		ByOldID map[string]string
 		// ByOldRef maps a replaced image ref to the ref its containers move to.
 		ByOldRef map[string]string
+		// Force restarts matching containers even when their current image ID already matches the target ref.
+		Force bool
 		// IgnoreSettingsExclusions restarts matching containers despite a settings exclusion or updater
 		// opt-out label, as Options.IgnoreSettingsExclusions does for a run.
 		IgnoreSettingsExclusions bool
@@ -81,7 +83,7 @@ func (s *Service) RestartContainersUsingOldImages(ctx context.Context, targets R
 			}
 		}
 		currentImageID := match.CurrentContainerImageID(summary, inspected)
-		if newRef != "" && currentImageID != "" && slices.Contains(targetImageIDs.IDsForRef(ctx, newRef), currentImageID) {
+		if !targets.Force && newRef != "" && currentImageID != "" && slices.Contains(targetImageIDs.IDsForRef(ctx, newRef), currentImageID) {
 			newRef = ""
 		}
 		if optedOut && newRef == "" {
@@ -390,11 +392,15 @@ func (s *Service) applyComposeServiceUpdate(
 		return standaloneRestartResult(name, plan, StatusFailed, projectErr.Error())
 	}
 	verifyCtx, cancel := s.opCtx(ctx)
-	verifyErr := verifyComposeService(verifyCtx, dockerClient, projectName, serviceName,
-		// An implicit restart keeps its image, so it is only checked to be running.
-		kit.Ternary(group.tagChanges || plan.implicit, "", match.CurrentContainerImageID(plan.cnt, plan.inspect)),
-		kit.Ternary(group.tagChanges, plan.newRef, ""),
-	)
+	oldImageID := ""
+	if !group.tagChanges && !plan.implicit {
+		// A forced update of an unchanged image can only be checked to be running.
+		currentID := match.CurrentContainerImageID(plan.cnt, plan.inspect)
+		if pulled, pulledErr := dockerClient.ImageInspect(verifyCtx, plan.newRef); pulledErr != nil || pulled.ID != currentID {
+			oldImageID = currentID
+		}
+	}
+	verifyErr := verifyComposeService(verifyCtx, dockerClient, projectName, serviceName, oldImageID, kit.Ternary(group.tagChanges, plan.newRef, ""))
 	cancel()
 	if verifyErr != nil {
 		return standaloneRestartResult(name, plan, StatusFailed, kit.Ternary(projectErr != nil,

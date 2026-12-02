@@ -117,15 +117,36 @@ func TestApplyPendingForceBypassesUnchangedPulledImageSkip(t *testing.T) {
 		UpdateType: UpdateTypeDigest,
 	}}}
 	puller := &fakePuller{}
+	var recreated bool
 	dockerClient := newDockerClientForHandler(t, func(w http.ResponseWriter, r *http.Request) {
-		switch dockerAPIPath(r.URL.Path) {
-		case "/images/nginx:1.27/json":
+		path := dockerAPIPath(r.URL.Path)
+		switch {
+		case r.Method == http.MethodGet && path == "/images/nginx:1.27/json":
 			writeDockerJSON(t, w, image.InspectResponse{
 				ID:       "sha256:same",
 				RepoTags: []string{"nginx:1.27"},
 			})
-		case "/containers/json":
-			writeDockerJSON(t, w, []container.Summary{})
+		case r.Method == http.MethodGet && path == "/images/sha256:same/json":
+			writeDockerJSON(t, w, image.InspectResponse{ID: "sha256:same"})
+		case r.Method == http.MethodGet && path == "/containers/json":
+			writeDockerJSON(t, w, []container.Summary{
+				{ID: "nginx-id", Names: []string{"/nginx"}, Image: "nginx:1.27", ImageID: "sha256:same", State: "running"},
+			})
+		case r.Method == http.MethodGet && path == "/containers/nginx-id/json":
+			writeDockerJSON(t, w, container.InspectResponse{
+				State:  &container.State{Running: true},
+				ID:     "nginx-id",
+				Name:   "/nginx",
+				Image:  "sha256:same",
+				Config: &container.Config{Image: "nginx:1.27"},
+			})
+		case r.Method == http.MethodPost && path == "/containers/create":
+			recreated = true
+			writeDockerJSON(t, w, map[string]any{"Id": "new-nginx-id"})
+		case r.Method == http.MethodPost && (strings.HasSuffix(path, "/stop") || strings.HasSuffix(path, "/rename") || strings.HasSuffix(path, "/start")):
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodDelete && strings.HasPrefix(path, "/containers/"):
+			w.WriteHeader(http.StatusNoContent)
 		default:
 			http.Error(w, "unexpected path: "+r.Method+" "+r.URL.Path, http.StatusNotFound)
 		}
@@ -143,7 +164,10 @@ func TestApplyPendingForceBypassesUnchangedPulledImageSkip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ApplyPending() error = %v", err)
 	}
-	if got.Checked != 1 || got.Updated != 1 || got.Skipped != 0 || got.Failed != 0 {
+	if !recreated {
+		t.Fatalf("forced ApplyPending did not recreate unchanged running container; items=%#v", got.Items)
+	}
+	if got.Checked != 2 || got.Updated != 2 || got.Skipped != 0 || got.Failed != 0 {
 		t.Fatalf("ApplyPending() counts = checked:%d updated:%d skipped:%d failed:%d", got.Checked, got.Updated, got.Skipped, got.Failed)
 	}
 	if len(got.Items) == 0 || got.Items[0].Status != StatusUpdated {

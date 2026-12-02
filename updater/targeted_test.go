@@ -709,3 +709,43 @@ func TestApplyPendingTargetedSelfContainerIDExcludedFromComposeAndRunsLast(t *te
 	// The standalone unit (other-id) must pull before the self-update unit triggers.
 	assertOperationsInOrder(t, ops, []string{"pull:docker.io/library/app:1.4.0", "self-update:self-id"})
 }
+
+func TestApplyPendingTargetedForceComposeDigestUnchangedSucceeds(t *testing.T) {
+	cnt := container.InspectResponse{
+		ID:    "web-1",
+		Name:  "/web-1",
+		Image: "sha256:shared",
+		State: &container.State{Running: true},
+		Config: &container.Config{
+			Image: "app:1.0.0",
+			Labels: map[string]string{
+				docker.ComposeProjectLabelKey: "stack",
+				docker.ComposeServiceLabelKey: "web",
+			},
+		},
+	}
+	fixture := &targetedDocker{containers: []container.InspectResponse{cnt}, created: map[string]string{}}
+	projectUpdater := &fakeProjectUpdater{projects: map[string]ComposeProject{"stack": {ID: "project-stack"}}}
+	store := NewMemoryPendingStore(ImageUpdateRecord{
+		ID:          "sha256:shared",
+		ContainerID: "web-1",
+		Repository:  "app",
+		Tag:         "1.0.0",
+		HasUpdate:   true,
+		UpdateType:  UpdateTypeDigest,
+	})
+	service := newServiceForTest(t, Config{
+		DockerClientProvider: &fakeDockerClientProvider{client: newDockerClientForHandler(t, fixture.handler(t))},
+		PendingStore:         store,
+		ImagePuller:          &fakePuller{},
+		ProjectUpdater:       projectUpdater,
+	})
+
+	result, err := service.ApplyPending(t.Context(), Options{Force: true})
+	if err != nil || result.Failed != 0 || result.Updated != 1 {
+		t.Fatalf("ApplyPending(Force) = %+v, %v", result, err)
+	}
+	if len(projectUpdater.updateCalls) != 1 {
+		t.Fatalf("projectUpdater.updateCalls = %v, want 1", projectUpdater.updateCalls)
+	}
+}

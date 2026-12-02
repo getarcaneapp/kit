@@ -105,6 +105,7 @@ func (s *Service) ApplyPending(ctx context.Context, opts Options) (out *Result, 
 		restarted, err = s.RestartContainersUsingOldImages(ctx, RestartTargets{
 			ByOldID:                  oldIDToNewRef,
 			ByOldRef:                 oldRefToNewRef,
+			Force:                    opts.Force,
 			IgnoreSettingsExclusions: opts.IgnoreSettingsExclusions,
 		})
 		for _, item := range restarted {
