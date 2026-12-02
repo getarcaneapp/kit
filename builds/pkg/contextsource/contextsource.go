@@ -64,6 +64,7 @@ func ParseGitBuildContextSource(raw string) (*GitBuildContextSource, bool, error
 	if subdir == "" {
 		return nil, true, &types.GitBuildContextSubdirRequiredError{}
 	}
+	subdir = strings.ReplaceAll(subdir, `\`, "/")
 	if strings.HasPrefix(subdir, "/") {
 		return nil, true, &types.GitBuildContextSubdirRelativeError{}
 	}

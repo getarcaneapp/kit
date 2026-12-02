@@ -52,3 +52,21 @@ func TestParseGitBuildContextSourceRef(t *testing.T) {
 		})
 	}
 }
+
+func TestParseGitBuildContextSource_RejectsBackslashTraversal(t *testing.T) {
+	t.Run("relative escape with backslashes", func(t *testing.T) {
+		got, ok, err := ParseGitBuildContextSource(`https://github.com/acme/app.git#main:..\..\etc`)
+		assert.True(t, ok)
+		assert.Nil(t, got)
+		var escapeErr *types.GitBuildContextSubdirEscapesRepositoryError
+		require.ErrorAs(t, err, &escapeErr)
+	})
+
+	t.Run("rooted backslash path", func(t *testing.T) {
+		got, ok, err := ParseGitBuildContextSource(`https://github.com/acme/app.git#main:\Windows\System32`)
+		assert.True(t, ok)
+		assert.Nil(t, got)
+		var relErr *types.GitBuildContextSubdirRelativeError
+		require.ErrorAs(t, err, &relErr)
+	})
+}
