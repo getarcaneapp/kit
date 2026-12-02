@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sync/atomic"
+	"time"
 
 	"github.com/google/go-containerregistry/pkg/authn"
 	dockerauthconfig "github.com/moby/moby/api/pkg/authconfig"
@@ -20,11 +21,13 @@ import (
 )
 
 type (
-	// DockerClient is the built-in DockerClientProvider: it lazily opens one client, pings it on every
-	// hand-out, and reconnects after the daemon goes away. Construct one with NewDockerClientProvider.
+	// DockerClient is the built-in DockerClientProvider: it lazily opens one client, health-checks it
+	// after a short quiet window, and reconnects after the daemon goes away. Construct one with
+	// NewDockerClientProvider.
 	DockerClient struct {
-		client  atomic.Pointer[client.Client]
-		options []client.Opt
+		client   atomic.Pointer[client.Client]
+		options  []client.Opt
+		lastPing atomic.Int64
 	}
 
 	defaultImagePuller struct {
@@ -37,6 +40,8 @@ type (
 		logger     *slog.Logger
 	}
 )
+
+const dockerClientPingTTL = 2 * time.Second
 
 // NewDockerClientProvider returns a provider for the local Docker environment plus options. The caller
 // owns it and should Close it, unless New built it, in which case Service.Close does.
@@ -60,17 +65,27 @@ func (p *DockerClient) DockerClient(ctx context.Context) (*client.Client, error)
 	if p == nil {
 		return nil, ErrDockerClientProviderRequired
 	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("ping docker daemon: %w", err)
+		}
+	}
 	if dockerClient := p.client.Load(); dockerClient != nil {
+		if last := p.lastPing.Load(); last > 0 && time.Since(time.Unix(0, last)) < dockerClientPingTTL {
+			return dockerClient, nil
+		}
 		if _, err := dockerClient.Ping(ctx, client.PingOptions{}); err != nil {
 			if ctx != nil && ctx.Err() != nil {
 				return nil, fmt.Errorf("ping docker daemon: %w", err)
 			}
 			var closeErr error
 			if p.client.CompareAndSwap(dockerClient, nil) {
+				p.lastPing.Store(0)
 				closeErr = dockerClient.Close()
 			}
 			return nil, fmt.Errorf("ping docker daemon: %w", errors.Join(err, closeErr))
 		}
+		p.lastPing.Store(time.Now().UnixNano())
 		return dockerClient, nil
 	}
 
@@ -82,6 +97,7 @@ func (p *DockerClient) DockerClient(ctx context.Context) (*client.Client, error)
 		return nil, fmt.Errorf("ping docker daemon: %w", errors.Join(err, dockerClient.Close()))
 	}
 	if p.client.CompareAndSwap(nil, dockerClient) {
+		p.lastPing.Store(time.Now().UnixNano())
 		return dockerClient, nil
 	}
 	winner := p.client.Load()
@@ -100,6 +116,7 @@ func (p *DockerClient) Close() error {
 	if p == nil {
 		return nil
 	}
+	p.lastPing.Store(0)
 	dockerClient := p.client.Swap(nil)
 	if dockerClient == nil {
 		return nil

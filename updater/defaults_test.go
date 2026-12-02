@@ -69,7 +69,12 @@ func TestDefaultDockerClientProviderCachesAndRecreatesAfterPingFailure(t *testin
 	if first != second {
 		t.Fatal("DockerClient() returned different clients before ping failure")
 	}
+	if pingCalls != 1 {
+		t.Fatalf("pingCalls after coalesced hand-out = %d, want 1", pingCalls)
+	}
 
+	// Expire the coalescing window so the next hand-out re-pings the daemon.
+	provider.lastPing.Store(0)
 	failPing = true
 	if _, err = provider.DockerClient(t.Context()); err == nil {
 		t.Fatal("DockerClient() after ping failure returned nil error")
@@ -85,8 +90,8 @@ func TestDefaultDockerClientProviderCachesAndRecreatesAfterPingFailure(t *testin
 	if err = provider.Close(); err != nil {
 		t.Fatalf("Close() error = %v", err)
 	}
-	if pingCalls < 4 {
-		t.Fatalf("pingCalls = %d, want at least 4", pingCalls)
+	if pingCalls < 3 {
+		t.Fatalf("pingCalls = %d, want at least 3", pingCalls)
 	}
 }
 
