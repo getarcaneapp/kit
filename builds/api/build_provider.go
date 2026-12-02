@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"runtime"
 	"strings"
@@ -34,6 +33,8 @@ type (
 	}
 )
 
+const depotFinishTimeout = 15 * time.Second
+
 func (p *depotBuildKitProvider) Name() string {
 	return "depot"
 }
@@ -53,7 +54,7 @@ func (p *depotBuildKitProvider) NewSession(ctx context.Context, req types.BuildR
 
 	machine, err := depotmachine.Acquire(ctx, build.ID, build.Token, selectDepotArch(req.Platforms))
 	if err != nil {
-		build.Finish(err)
+		finishDepotBuild(ctx, build, err)
 		return nil, fmt.Errorf("failed to acquire Depot BuildKit machine: %w", err)
 	}
 
@@ -63,19 +64,31 @@ func (p *depotBuildKitProvider) NewSession(ctx context.Context, req types.BuildR
 	bk, err := machine.Connect(connectCtx)
 	if err != nil {
 		_ = machine.Release()
-		build.Finish(err)
+		finishDepotBuild(ctx, build, err)
 		return nil, fmt.Errorf("failed to connect to Depot BuildKit: %w", err)
 	}
 
 	return &buildSession{
 		Client: bk,
 		Close: func(buildErr error) error {
-			build.Finish(buildErr)
-			releaseErr := machine.Release()
-			closeErr := bk.Close()
-			return errors.Join(releaseErr, closeErr)
+			finishDepotBuild(ctx, build, buildErr)
+			return machine.Release()
 		},
 	}, nil
+}
+
+func finishDepotBuild(ctx context.Context, build depotbuild.Build, buildErr error) {
+	if ctx.Err() == nil {
+		build.Finish(buildErr)
+		return
+	}
+	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), depotFinishTimeout)
+	defer cancel()
+	detached, err := depotbuild.FromExistingBuild(finishCtx, build.ID, build.Token)
+	if err != nil {
+		return
+	}
+	detached.Finish(buildErr)
 }
 
 func selectDepotArch(requested []string) string {
