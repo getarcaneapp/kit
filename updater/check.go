@@ -7,10 +7,8 @@ import (
 	"slices"
 
 	"github.com/moby/moby/api/types/container"
-	"github.com/moby/moby/client"
 
 	"kit.getarcane.app"
-	"kit.getarcane.app/docker/compat"
 	"kit.getarcane.app/updater/digest"
 	"kit.getarcane.app/updater/internal/digestcheck"
 	"kit.getarcane.app/updater/pkg/utils/tagpolicy"
@@ -149,11 +147,10 @@ func (s *Service) CheckContainerUpdate(ctx context.Context, containerID string) 
 	if err != nil {
 		return types.CheckResult{}, err
 	}
-	inspected, err := compat.ContainerInspectWithCompatibility(ctx, dockerClient, containerID, client.ContainerInspectOptions{})
+	inspect, err := inspectContainerForAction(ctx, dockerClient, containerID)
 	if err != nil {
 		return types.CheckResult{}, err
 	}
-	inspect := withConfiguredImage(inspected.Container)
 	excluded, err := s.excludedContainerSet(ctx, enforceSettingsExclusions)
 	if err != nil {
 		return types.CheckResult{ContainerID: cmp.Or(inspect.ID, containerID)}, err
@@ -161,14 +158,18 @@ func (s *Service) CheckContainerUpdate(ctx context.Context, containerID string) 
 	if reason := s.containerEligibility(inspect, excluded, enforceSettingsExclusions); reason != "" {
 		return types.CheckResult{ContainerID: cmp.Or(inspect.ID, containerID), Reason: reason}, nil
 	}
-	result, err := s.selectImageTag(ctx, inspect.ID, inspect.Image, inspect.Config.Image, s.config.LabelPolicy.TagPolicy(inspect.Config.Labels))
+	imageRef, inspectedImage := resolveContainerImageRef(ctx, dockerClient, "", inspect)
+	result, err := s.selectImageTag(ctx, inspect.ID, inspect.Image, cmp.Or(imageRef, inspect.Config.Image), s.config.LabelPolicy.TagPolicy(inspect.Config.Labels))
 	if err != nil || result.Reason != "" || result.UpdateAvailable {
 		return result, err
 	}
 	// Compare the running image, even if the configured tag is cached at a newer digest.
-	image, err := dockerClient.ImageInspect(ctx, inspect.Image)
-	if err != nil {
-		return result, err
+	if inspectedImage == nil {
+		imgResult, inspectErr := dockerClient.ImageInspect(ctx, inspect.Image)
+		if inspectErr != nil {
+			return result, inspectErr
+		}
+		inspectedImage = &imgResult.InspectResponse
 	}
 	remote, err := s.config.RegistryDigestResolver.ImageDigest(ctx, result.CurrentRef)
 	if err != nil {
@@ -178,7 +179,7 @@ func (s *Service) CheckContainerUpdate(ctx context.Context, containerID string) 
 	if err != nil {
 		return result, err
 	}
-	localDigests := digestcheck.RepoDigests(image.RepoDigests, result.CurrentRef)
+	localDigests := digestcheck.RepoDigests(inspectedImage.RepoDigests, result.CurrentRef)
 	return types.CheckResult{
 		ContainerID:    result.ContainerID,
 		CurrentRef:     result.CurrentRef,
@@ -192,7 +193,7 @@ func (s *Service) CheckContainerUpdate(ctx context.Context, containerID string) 
 			case len(localDigests) > 0:
 				return localDigests[0]
 			}
-			return image.ID
+			return inspectedImage.ID
 		}(),
 		TargetDigest:    targetDigest,
 		UpdateType:      string(UpdateTypeDigest),

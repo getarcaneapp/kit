@@ -8,6 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/image"
+
 	"kit.getarcane.app/updater/labels"
 	"kit.getarcane.app/updater/types"
 )
@@ -322,5 +325,49 @@ func TestCheckImageAutomaticStrategy(t *testing.T) {
 				t.Fatalf("unexpected result: %+v", result)
 			}
 		})
+	}
+}
+
+func TestCheckContainerUpdateNotFoundAndRepoTagFallback(t *testing.T) {
+	remoteDigest := "sha256:" + strings.Repeat("b", 64)
+	dockerClient := newDockerClientForHandler(t, func(w http.ResponseWriter, r *http.Request) {
+		switch dockerAPIPath(r.URL.Path) {
+		case "/containers/missing/json":
+			http.Error(w, `{"message":"No such container: missing"}`, http.StatusNotFound)
+		case "/containers/no-config-image/json":
+			writeDockerJSON(t, w, container.InspectResponse{
+				ID:     "no-config-image",
+				Name:   "/no-config-image",
+				Image:  "sha256:local-img",
+				State:  &container.State{Running: true},
+				Config: &container.Config{},
+			})
+		case "/images/sha256:local-img/json":
+			writeDockerJSON(t, w, image.InspectResponse{
+				ID:          "sha256:local-img",
+				RepoTags:    []string{"nginx:1.27"},
+				RepoDigests: []string{"nginx@sha256:" + strings.Repeat("a", 64)},
+			})
+		default:
+			http.Error(w, "unexpected path: "+r.URL.Path, http.StatusNotFound)
+		}
+	})
+	service := newServiceForTest(t, Config{
+		DockerClientProvider:   &fakeDockerClientProvider{client: dockerClient},
+		RegistryDigestResolver: &countingDigestResolver{digest: remoteDigest},
+	})
+
+	if _, err := service.CheckContainerUpdate(t.Context(), "   "); !errors.Is(err, ErrContainerNotFound) {
+		t.Fatalf("CheckContainerUpdate(empty) error = %v, want ErrContainerNotFound", err)
+	}
+	if _, err := service.CheckContainerUpdate(t.Context(), "missing"); !errors.Is(err, ErrContainerNotFound) {
+		t.Fatalf("CheckContainerUpdate(missing) error = %v, want ErrContainerNotFound", err)
+	}
+	got, err := service.CheckContainerUpdate(t.Context(), "no-config-image")
+	if err != nil {
+		t.Fatalf("CheckContainerUpdate(no-config-image) error = %v", err)
+	}
+	if !got.UpdateAvailable || got.UpdateType != string(UpdateTypeDigest) || got.TargetDigest != remoteDigest {
+		t.Fatalf("CheckContainerUpdate(no-config-image) = %+v, want digest update available", got)
 	}
 }

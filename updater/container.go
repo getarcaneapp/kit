@@ -35,25 +35,17 @@ func (s *Service) UpdateContainer(ctx context.Context, containerID string, opts 
 	out, finish := newTimedResult()
 	defer finish(&err)
 
-	id := strings.TrimSpace(containerID)
-	if id == "" {
-		return nil, fmt.Errorf("%w: %s", ErrContainerNotFound, containerID)
-	}
 	dockerClient, err := s.dockerClient(ctx)
 	if err != nil {
 		return nil, err
 	}
-	inspectResult, err := compat.ContainerInspectWithCompatibility(ctx, dockerClient, id, client.ContainerInspectOptions{})
+	inspect, err := inspectContainerForAction(ctx, dockerClient, containerID)
 	if err != nil {
-		if cerrdefs.IsNotFound(err) {
-			return nil, fmt.Errorf("%w: %s", ErrContainerNotFound, containerID)
-		}
-		return nil, fmt.Errorf("inspect container: %w", err)
+		return nil, err
 	}
-	inspect := withConfiguredImage(inspectResult.Container)
 	containerLabels := labelsFromInspect(inspect)
 	target := container.Summary{
-		ID:      cmp.Or(inspect.ID, id),
+		ID:      cmp.Or(inspect.ID, strings.TrimSpace(containerID)),
 		Names:   kit.Ternary(inspect.Name != "", []string{inspect.Name}, nil),
 		Image:   kit.FromPtr(inspect.Config).Image,
 		ImageID: inspect.Image,
@@ -83,12 +75,7 @@ func (s *Service) UpdateContainer(ctx context.Context, containerID string, opts 
 		appendResult(out, containerResult(target.ID, name, StatusSkipped, reason))
 		return out, nil
 	}
-	imageRef := refs.PullableImageRef(target.Image, inspect.Config.Image, nil)
-	if imageRef == "" && inspect.Image != "" {
-		if imageInspect, inspectErr := dockerClient.ImageInspect(ctx, inspect.Image); inspectErr == nil {
-			imageRef = refs.PullableImageRef(target.Image, inspect.Config.Image, imageInspect.RepoTags)
-		}
-	}
+	imageRef, _ := resolveContainerImageRef(ctx, dockerClient, target.Image, inspect)
 	normalizedRef := refs.NormalizeImageUpdateRef(imageRef)
 	if normalizedRef == "" {
 		appendResult(out, containerResult(target.ID, name, StatusSkipped, "unable to resolve a pullable image reference for container"))
@@ -225,6 +212,39 @@ func (s *Service) hasOutdatedSiblingForRef(ctx context.Context, dockerClient *cl
 		}
 	}
 	return false
+}
+
+func inspectContainerForAction(ctx context.Context, dockerClient *client.Client, containerID string) (container.InspectResponse, error) {
+	id := strings.TrimSpace(containerID)
+	if id == "" {
+		return container.InspectResponse{}, fmt.Errorf("%w: %s", ErrContainerNotFound, containerID)
+	}
+	inspectResult, err := compat.ContainerInspectWithCompatibility(ctx, dockerClient, id, client.ContainerInspectOptions{})
+	if err != nil {
+		if cerrdefs.IsNotFound(err) {
+			return container.InspectResponse{}, fmt.Errorf("%w: %s", ErrContainerNotFound, containerID)
+		}
+		return container.InspectResponse{}, fmt.Errorf("inspect container: %w", err)
+	}
+	return withConfiguredImage(inspectResult.Container), nil
+}
+
+func resolveContainerImageRef(ctx context.Context, dockerClient *client.Client, summaryImage string, inspect container.InspectResponse) (string, *image.InspectResponse) {
+	configImage := kit.FromPtr(inspect.Config).Image
+	if refs.IsImmutableReference(configImage) {
+		return "", nil
+	}
+	if imageRef := refs.PullableImageRef(summaryImage, configImage, nil); imageRef != "" {
+		return imageRef, nil
+	}
+	if inspect.Image == "" {
+		return "", nil
+	}
+	imageInspect, err := dockerClient.ImageInspect(ctx, inspect.Image)
+	if err != nil {
+		return "", nil
+	}
+	return refs.PullableImageRef(summaryImage, configImage, imageInspect.RepoTags), &imageInspect.InspectResponse
 }
 
 // updateComposeOrStandalone applies newRef through the container's Compose project when it resolves,
