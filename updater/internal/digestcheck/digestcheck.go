@@ -194,13 +194,20 @@ func (c *Checker) GetImageIDsForRef(ctx context.Context, ref string) ([]string, 
 	if err == nil && strings.TrimSpace(inspect.ID) != "" {
 		return []string{inspect.ID}, nil
 	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
+
+	normalizedRef := refs.NormalizeImageUpdateRef(ref)
+	if normalizedRef == "" {
+		return nil, nil
+	}
 
 	imageList, err := c.dockerClient.ImageList(ctx, client.ImageListOptions{})
 	if err != nil {
 		return nil, err
 	}
 
-	normalizedRef := refs.NormalizeImageUpdateRef(ref)
 	var ids []string
 	for _, img := range imageList.Items {
 		if slices.ContainsFunc(img.RepoTags, func(tag string) bool { return refs.NormalizeImageUpdateRef(tag) == normalizedRef }) {

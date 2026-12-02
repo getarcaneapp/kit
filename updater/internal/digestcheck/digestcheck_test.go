@@ -139,3 +139,34 @@ func TestCheckerCheckImageNeedsUpdateNormalizesRemoteDigest(t *testing.T) {
 		t.Fatalf("CheckImageNeedsUpdate(invalid) = %#v, want error and NeedsUpdate=false", invalid)
 	}
 }
+
+func TestCheckerGetImageIDsForRefSkipsUnnormalizableRefAndCanceledContext(t *testing.T) {
+	var listCalls int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/images/json") {
+			listCalls++
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode([]image.Summary{{ID: "sha256:dangling", RepoTags: []string{"<none>:<none>"}}})
+			return
+		}
+		http.Error(w, "not found", http.StatusNotFound)
+	}))
+	t.Cleanup(server.Close)
+	dockerClient, err := client.New(client.WithHost(server.URL), client.WithAPIVersion("1.41"))
+	if err != nil {
+		t.Fatalf("new docker client: %v", err)
+	}
+	checker := NewChecker(CheckerConfig{DockerClient: dockerClient})
+
+	pinnedRef := "app@" + ocidigest.FromString("pinned").String()
+	ids, err := checker.GetImageIDsForRef(t.Context(), pinnedRef)
+	if err != nil || len(ids) != 0 || listCalls != 0 {
+		t.Fatalf("GetImageIDsForRef(pinned) = (%#v, %v), listCalls = %d, want (nil, nil), 0", ids, err, listCalls)
+	}
+
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if ids, err = checker.GetImageIDsForRef(canceled, "nginx:1.27"); err == nil || len(ids) != 0 || listCalls != 0 {
+		t.Fatalf("GetImageIDsForRef(canceled) = (%#v, %v), listCalls = %d, want canceled error and 0 listCalls", ids, err, listCalls)
+	}
+}
