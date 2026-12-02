@@ -143,12 +143,17 @@ func (t *tree) logical(realPath string) string {
 	}
 	for dir := realPath; ; {
 		if links, ok := t.aliases[dir]; ok {
+			suffix := realPath[len(dir):]
+			if t.maxDepth == 0 {
+				return links[0] + suffix
+			}
 			for _, link := range links {
-				if _, rel := t.locate(link + realPath[len(dir):]); t.maxDepth == 0 || depth(rel) <= t.maxDepth+1 {
-					return link + realPath[len(dir):]
+				cand := link + suffix
+				if _, rel := t.locate(cand); depth(rel) <= t.maxDepth+1 {
+					return cand
 				}
 			}
-			return links[0] + realPath[len(dir):]
+			return links[0] + suffix
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
