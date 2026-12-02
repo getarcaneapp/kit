@@ -1251,3 +1251,35 @@ func TestOverlappingSymlinkTargetsSurviveRemoval(t *testing.T) {
 		})
 	}
 }
+
+func TestAtomicSymlinkReplacementDropsOldTarget(t *testing.T) {
+	root := t.TempDir()
+	targets := t.TempDir()
+	v1 := mkdir(t, targets, "v1")
+	v2 := mkdir(t, targets, "v2")
+	link := filepath.Join(root, "current")
+	symlink(t, v1, link)
+
+	rec := &recorder[string]{batches: make(chan Batch[string], 64)}
+	start(t, Config[string]{
+		Roots:          []string{root},
+		Key:            composeKey,
+		OnBatch:        rec.onBatch,
+		Debounce:       fastDebounce,
+		FollowSymlinks: true,
+	})
+
+	// Atomically replace current -> v2 (rename emits only Create on link).
+	tmpLink := filepath.Join(targets, "current.tmp")
+	symlink(t, v2, tmpLink)
+	if err := os.Rename(tmpLink, link); err != nil {
+		t.Fatal(err)
+	}
+
+	write(t, v2, "compose.yaml")
+	rec.until(t, "new symlink target should be watched after atomic replacement",
+		hasKey(filepath.Join(link, "compose.yaml")))
+
+	write(t, v1, "docker-compose.yml")
+	rec.none(t, "old symlink target must not emit events after atomic replacement")
+}

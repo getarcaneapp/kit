@@ -296,10 +296,15 @@ func (w *Watcher[K]) handle(ctx context.Context, fsw *fsnotify.Watcher, t *tree,
 	}
 
 	added := false
-	if ev.Has(fsnotify.Create) && !w.cfg.SkipDir(filepath.Base(ev.Name)) {
-		t.attach(ctx, fsw, ev.Name, logical, func(realPath string) {
-			added = w.offer(t, realPath, t.logical(realPath), fsnotify.Create, p) || added
-		})
+	if ev.Has(fsnotify.Create) {
+		// An atomic rename onto an existing symlink emits only Create; release
+		// any previous target aliased at this path before attaching the new one.
+		t.forget(fsw, logical)
+		if !w.cfg.SkipDir(filepath.Base(ev.Name)) {
+			t.attach(ctx, fsw, ev.Name, logical, func(realPath string) {
+				added = w.offer(t, realPath, t.logical(realPath), fsnotify.Create, p) || added
+			})
+		}
 	}
 	return w.offer(t, ev.Name, logical, ev.Op, p) || added
 }
