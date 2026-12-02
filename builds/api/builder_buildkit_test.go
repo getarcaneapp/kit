@@ -227,3 +227,39 @@ func TestParseBuildkitCacheEntries(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildSolveOpt_ForwardsLocalBuildOptions(t *testing.T) {
+	contextDir := createBuildkitTestContext(t)
+	b := &Service{}
+
+	solveOpt, _, cleanup, err := b.buildSolveOpt(t.Context(), types.BuildRequest{
+		ContextDir: contextDir,
+		Dockerfile: "Dockerfile",
+		Tags:       []string{"arcane.local/app:test"},
+		Load:       true,
+		Network:    "host",
+		ExtraHosts: []string{"registry.local:10.0.0.5", "ipv6.local:::1", "already=127.0.0.1"},
+		ShmSize:    128 * 1024 * 1024,
+		Ulimits:    map[string]string{"nofile": "1024:2048", "nproc": "512"},
+	}, "local")
+	require.NoError(t, err)
+	defer cleanup()
+
+	assert.Equal(t, "host", solveOpt.FrontendAttrs["force-network-mode"])
+	assert.Equal(t, "registry.local=10.0.0.5,ipv6.local=::1,already=127.0.0.1", solveOpt.FrontendAttrs["add-hosts"])
+	assert.Equal(t, "134217728", solveOpt.FrontendAttrs["shm-size"])
+	assert.Equal(t, "nofile=1024:2048,nproc=512:512", solveOpt.FrontendAttrs["ulimit"])
+	assert.Contains(t, solveOpt.AllowedEntitlements, "network.host")
+}
+
+func TestBuildSolveOpt_RejectsIsolation(t *testing.T) {
+	contextDir := createBuildkitTestContext(t)
+	b := &Service{}
+
+	_, _, _, err := b.buildSolveOpt(t.Context(), types.BuildRequest{
+		ContextDir: contextDir,
+		Dockerfile: "Dockerfile",
+		Isolation:  "process",
+	}, "local")
+	require.EqualError(t, err, "unsupported build options for provider local: isolation")
+}

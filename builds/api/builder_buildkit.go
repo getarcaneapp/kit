@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	buildkit "github.com/moby/buildkit/client"
@@ -90,6 +91,15 @@ func (b *Service) buildSolveOpt(ctx context.Context, req types.BuildRequest, pro
 		return buildkit.SolveOpt{}, nil, nil, err
 	}
 
+	if strings.TrimSpace(req.Isolation) != "" {
+		return buildkit.SolveOpt{}, nil, nil, fmt.Errorf("unsupported build options for provider %s: isolation", providerName)
+	}
+
+	ulimits, err := parseUlimits(req.Ulimits)
+	if err != nil {
+		return buildkit.SolveOpt{}, nil, nil, err
+	}
+
 	cacheImports, err := parseBuildkitCacheEntries(req.CacheFrom)
 	if err != nil {
 		return buildkit.SolveOpt{}, nil, nil, err
@@ -134,6 +144,25 @@ func (b *Service) buildSolveOpt(ctx context.Context, req types.BuildRequest, pro
 	}
 	if len(req.Platforms) > 0 {
 		frontendAttrs["platform"] = strings.Join(req.Platforms, ",")
+	}
+	networkMode := strings.ToLower(strings.TrimSpace(req.Network))
+	switch networkMode {
+	case "", "default":
+	default:
+		frontendAttrs["force-network-mode"] = networkMode
+	}
+	if extraHosts := formatBuildkitExtraHosts(req.ExtraHosts); extraHosts != "" {
+		frontendAttrs["add-hosts"] = extraHosts
+	}
+	if req.ShmSize > 0 {
+		frontendAttrs["shm-size"] = strconv.FormatInt(req.ShmSize, 10)
+	}
+	if len(ulimits) > 0 {
+		formatted := make([]string, len(ulimits))
+		for i, ulimit := range ulimits {
+			formatted[i] = ulimit.String()
+		}
+		frontendAttrs["ulimit"] = strings.Join(formatted, ",")
 	}
 	for key, val := range req.BuildArgs {
 		frontendAttrs["build-arg:"+key] = val
@@ -210,6 +239,14 @@ func (b *Service) buildSolveOpt(ctx context.Context, req types.BuildRequest, pro
 		return buildkit.SolveOpt{}, nil, nil, err
 	}
 
+	entitlements := kit.TrimNonEmpty(req.Entitlements)
+	if req.Privileged {
+		entitlements = append(entitlements, "security.insecure")
+	}
+	if networkMode == "host" {
+		entitlements = append(entitlements, "network.host")
+	}
+
 	return buildkit.SolveOpt{
 		Exports: exports,
 		LocalMounts: map[string]fsutil.FS{
@@ -221,6 +258,23 @@ func (b *Service) buildSolveOpt(ctx context.Context, req types.BuildRequest, pro
 		CacheExports:        cacheExports,
 		CacheImports:        cacheImports,
 		Session:             []session.Attachable{b.dockerAuthProvider()},
-		AllowedEntitlements: kit.Unique(append(kit.TrimNonEmpty(req.Entitlements), kit.Ternary(req.Privileged, []string{"security.insecure"}, nil)...)),
+		AllowedEntitlements: kit.Unique(entitlements),
 	}, loadErrCh, cleanup, nil
+}
+
+func formatBuildkitExtraHosts(raw []string) string {
+	hosts := kit.TrimNonEmpty(raw)
+	if len(hosts) == 0 {
+		return ""
+	}
+	formatted := make([]string, 0, len(hosts))
+	for _, entry := range hosts {
+		if !strings.Contains(entry, "=") {
+			if host, ip, ok := strings.Cut(entry, ":"); ok {
+				entry = host + "=" + ip
+			}
+		}
+		formatted = append(formatted, entry)
+	}
+	return strings.Join(formatted, ",")
 }
