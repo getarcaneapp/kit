@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 
 	ref "github.com/distribution/reference"
 	"github.com/docker/cli/cli/config/configfile"
@@ -14,13 +15,30 @@ import (
 	"kit.getarcane.app/registry"
 )
 
-func registryAuthConfigForHost(ctx context.Context, provider RegistryAuthProvider, host string) (dockerregistry.AuthConfig, bool, error) {
-	authConfigs, err := provider.GetAllRegistryAuthConfigs(ctx)
-	if err != nil {
-		return dockerregistry.AuthConfig{}, false, err
+type (
+	cachedRegistryAuthProvider struct {
+		provider RegistryAuthProvider
+		configs  map[string]dockerregistry.AuthConfig
+		err      error
+		once     sync.Once
 	}
-	cfg, ok := lookupRegistryAuth(authConfigs, host)
-	return cfg, ok, nil
+)
+
+func cacheRegistryAuthProvider(provider RegistryAuthProvider) RegistryAuthProvider {
+	if provider == nil {
+		return nil
+	}
+	if _, ok := provider.(*cachedRegistryAuthProvider); ok {
+		return provider
+	}
+	return &cachedRegistryAuthProvider{provider: provider}
+}
+
+func (c *cachedRegistryAuthProvider) GetAllRegistryAuthConfigs(ctx context.Context) (map[string]dockerregistry.AuthConfig, error) {
+	c.once.Do(func() {
+		c.configs, c.err = c.provider.GetAllRegistryAuthConfigs(ctx)
+	})
+	return c.configs, c.err
 }
 
 func lookupRegistryAuth(authConfigs map[string]dockerregistry.AuthConfig, host string) (dockerregistry.AuthConfig, bool) {

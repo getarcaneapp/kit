@@ -219,3 +219,33 @@ func TestBuildWithBuildkitSession_WaitsForProgressStreamOnSolveError(t *testing.
 	// Reading progress right after return must not race with streamSolveStatus.
 	_ = progress.String()
 }
+
+func TestBuildkitAuthConfigProvider_CachesRegistryAuthLookup(t *testing.T) {
+	counting := &countingRegistryAuthProvider{
+		authConfigs: map[string]dockerregistry.AuthConfig{
+			"ghcr.io":              {Username: "gh-user", Password: "gh-token"},
+			"registry.example.com": {Username: "ex-user", Password: "ex-token"},
+		},
+	}
+
+	provider := buildkitAuthConfigProvider(
+		func(_ context.Context, _ string, _ []string, _ authprovider.ExpireCachedAuthCheck) (configtypes.AuthConfig, error) {
+			return configtypes.AuthConfig{}, nil
+		},
+		counting,
+		slog.New(slog.DiscardHandler),
+	)
+
+	cfg1, err := provider(t.Context(), "ghcr.io", nil, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "gh-user", cfg1.Username)
+
+	cfg2, err := provider(t.Context(), "registry.example.com", nil, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "ex-user", cfg2.Username)
+
+	_, err = provider(t.Context(), "docker.io", nil, nil)
+	require.NoError(t, err)
+
+	assert.Equal(t, int32(1), counting.calls.Load())
+}

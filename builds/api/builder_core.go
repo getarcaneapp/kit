@@ -86,16 +86,18 @@ func (b *Service) BuildImage(ctx context.Context, req types.BuildRequest, progre
 		return nil, err
 	}
 
+	buildSvc := b.withCachedRegistryAuth()
+
 	if providerName == "local" {
 		requiresDirectBuildkitSession, requiresErr := requiresDirectLocalBuildkitSession(req)
 		if requiresErr != nil {
 			return nil, requiresErr
 		}
 		if !requiresDirectBuildkitSession {
-			return b.buildWithDocker(buildCtx, req, progressWriter)
+			return buildSvc.buildWithDocker(buildCtx, req, progressWriter)
 		}
 
-		dockerClient, clientErr := b.dockerClientProvider.GetClient(buildCtx)
+		dockerClient, clientErr := buildSvc.dockerClientProvider.GetClient(buildCtx)
 		if clientErr != nil {
 			return nil, fmt.Errorf("failed to connect to Docker: %w", clientErr)
 		}
@@ -113,7 +115,7 @@ func (b *Service) BuildImage(ctx context.Context, req types.BuildRequest, progre
 			return nil, fmt.Errorf("failed to wait for Docker BuildKit: %w", waitErr)
 		}
 
-		return b.buildWithBuildkitSession(buildCtx, req, progressWriter, providerName, &buildSession{
+		return buildSvc.buildWithBuildkitSession(buildCtx, req, progressWriter, providerName, &buildSession{
 			Client: bk,
 			Close: func(_ error) error {
 				return bk.Close()
@@ -126,7 +128,20 @@ func (b *Service) BuildImage(ctx context.Context, req types.BuildRequest, progre
 		return nil, err
 	}
 
-	return b.buildWithBuildkitSession(buildCtx, req, progressWriter, providerName, providerSession)
+	return buildSvc.buildWithBuildkitSession(buildCtx, req, progressWriter, providerName, providerSession)
+}
+
+func (b *Service) withCachedRegistryAuth() *Service {
+	if b.registryAuthProvider == nil {
+		return b
+	}
+	return &Service{
+		settings:             b.settings,
+		dockerClientProvider: b.dockerClientProvider,
+		registryAuthProvider: cacheRegistryAuthProvider(b.registryAuthProvider),
+		logger:               b.logger,
+		providers:            b.providers,
+	}
 }
 
 func (b *Service) buildWithBuildkitSession(
@@ -249,12 +264,13 @@ func buildkitAuthConfigProvider(
 	logger *slog.Logger,
 ) authprovider.AuthConfigProvider {
 	log := cmp.Or(logger, slog.Default())
+	cachedProvider := cacheRegistryAuthProvider(registryAuthProvider)
 	return func(ctx context.Context, host string, scope []string, cacheCheck authprovider.ExpireCachedAuthCheck) (configtypes.AuthConfig, error) {
-		if registryAuthProvider != nil {
-			registryCfg, ok, err := registryAuthConfigForHost(ctx, registryAuthProvider, host)
+		if cachedProvider != nil {
+			authConfigs, err := cachedProvider.GetAllRegistryAuthConfigs(ctx)
 			if err != nil {
 				log.WarnContext(ctx, "failed to resolve build registry auth from database, falling back to docker config", "registry", host, "error", err)
-			} else if ok {
+			} else if registryCfg, ok := lookupRegistryAuth(authConfigs, host); ok {
 				return configtypes.AuthConfig{
 					Username:      registryCfg.Username,
 					Password:      registryCfg.Password,
