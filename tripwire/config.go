@@ -9,8 +9,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"kit.getarcane.app"
 )
 
 type (
@@ -73,10 +71,18 @@ const (
 // resolve returns cfg with every default filled in.
 func (c Config[K]) resolve() Config[K] {
 	debounce := cmp.Or(c.Debounce, defaultDebounce)
+	onBatch := c.OnBatch
+	if onBatch == nil {
+		onBatch = func(context.Context, Batch[K]) {}
+	}
+	skipDir := c.SkipDir
+	if skipDir == nil {
+		skipDir = func(string) bool { return false }
+	}
 	return Config[K]{
 		Key:            c.Key,
-		OnBatch:        kit.Ternary(c.OnBatch == nil, func(context.Context, Batch[K]) {}, c.OnBatch),
-		SkipDir:        kit.Ternary(c.SkipDir == nil, func(string) bool { return false }, c.SkipDir),
+		OnBatch:        onBatch,
+		SkipDir:        skipDir,
 		Logger:         cmp.Or(c.Logger, slog.Default()),
 		Backoff:        c.Backoff.resolve(),
 		Debounce:       debounce,
