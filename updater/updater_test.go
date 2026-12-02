@@ -418,3 +418,22 @@ func closeHTTPConnection(t *testing.T, w http.ResponseWriter) {
 	}
 	_ = conn.Close()
 }
+
+func TestDetachedCtxAlwaysCarriesDeadline(t *testing.T) {
+	for _, timeout := range []time.Duration{0, 50 * time.Millisecond, 5 * time.Minute} {
+		service := newServiceForTest(t, Config{OperationTimeout: timeout})
+		parent, cancelParent := context.WithCancel(t.Context())
+		cancelParent()
+
+		detached, cancel := service.detachedCtx(parent)
+		err := detached.Err()
+		_, hasDeadline := detached.Deadline()
+		cancel()
+		if err != nil {
+			t.Fatalf("timeout=%v: detachedCtx inherited cancellation: %v", timeout, err)
+		}
+		if !hasDeadline {
+			t.Fatalf("timeout=%v: detachedCtx has no deadline", timeout)
+		}
+	}
+}

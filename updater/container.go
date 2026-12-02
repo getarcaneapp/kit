@@ -360,11 +360,15 @@ func (s *Service) stopAndRenameStandaloneContainer(ctx context.Context, dockerCl
 // createAndStartStandaloneContainer recreates inspect's container from imageRef, starting it only if the old one ran.
 func (s *Service) createAndStartStandaloneContainer(ctx context.Context, dockerClient *client.Client, cnt container.Summary, inspect container.InspectResponse, imageRef string) (string, error) {
 	name := containerSummaryName(cnt)
-	oldImage, err := dockerClient.ImageInspect(ctx, inspect.Image)
+	oldImageCtx, cancelOldImage := s.opCtx(ctx)
+	oldImage, err := dockerClient.ImageInspect(oldImageCtx, inspect.Image)
+	cancelOldImage()
 	if err != nil {
 		s.logger.WarnContext(ctx, "could not inspect previous image; keeping its inherited container config", "image", inspect.Image, "error", err)
 	}
-	hostConfig, _, _, err := compat.PrepareRecreateHostConfigForEngine(ctx, dockerClient, inspect.ID, inspect.HostConfig)
+	prepCtx, cancelPrep := s.opCtx(ctx)
+	hostConfig, _, _, err := compat.PrepareRecreateHostConfigForEngine(prepCtx, dockerClient, inspect.ID, inspect.HostConfig)
+	cancelPrep()
 	if err != nil {
 		return "", fmt.Errorf("prepare host config: %w", err)
 	}
@@ -433,12 +437,14 @@ func (s *Service) createAndStartStandaloneContainer(ctx context.Context, dockerC
 		})
 	}
 
-	apiVersion := compat.DetectDockerAPIVersion(ctx, dockerClient)
+	newImageCtx, cancelNewImage := s.opCtx(ctx)
+	apiVersion := compat.DetectDockerAPIVersion(newImageCtx, dockerClient)
 	var inspectOptions []client.ImageInspectOption
 	if compat.IsDockerAPIVersionAtLeast(apiVersion, "1.48") {
 		inspectOptions = append(inspectOptions, client.ImageInspectWithManifests(true))
 	}
-	newImage, err := dockerClient.ImageInspect(ctx, imageRef, inspectOptions...)
+	newImage, err := dockerClient.ImageInspect(newImageCtx, imageRef, inspectOptions...)
+	cancelNewImage()
 	if err != nil {
 		s.logger.WarnContext(ctx, "could not inspect target image; keeping its Compose image label", "image", imageRef, "error", err)
 	}
@@ -502,7 +508,9 @@ func (s *Service) createAndStartStandaloneContainer(ctx context.Context, dockerC
 		_, err = dockerClient.ContainerStart(startCtx, resp.ID, client.ContainerStartOptions{})
 		cancelStart()
 		if err != nil {
-			inspected, inspectErr := compat.ContainerInspectWithCompatibility(ctx, dockerClient, resp.ID, client.ContainerInspectOptions{})
+			inspectCtx, cancelInspect := s.opCtx(ctx)
+			inspected, inspectErr := compat.ContainerInspectWithCompatibility(inspectCtx, dockerClient, resp.ID, client.ContainerInspectOptions{})
+			cancelInspect()
 			switch {
 			case inspectErr != nil:
 				return resp.ID, fmt.Errorf("start: %w; inspect after start error: %w", err, inspectErr)

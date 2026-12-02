@@ -96,10 +96,11 @@ func (s *Service) opCtx(ctx context.Context) (context.Context, context.CancelFun
 }
 
 // detachedCtx outlives a caller cancel for work that must finish once started, such as restoring a
-// stopped container. Each operation stays bounded by opCtx, or by detachedTimeout without OperationTimeout.
+// stopped container. It always carries a deadline so detached calls cannot hang without a bound.
 func (s *Service) detachedCtx(ctx context.Context) (context.Context, context.CancelFunc) {
+	timeout := detachedTimeout
 	if s.config.OperationTimeout > 0 {
-		return context.WithoutCancel(ctx), func() {}
+		timeout = max(s.config.OperationTimeout, detachedTimeout)
 	}
-	return context.WithTimeout(context.WithoutCancel(ctx), detachedTimeout)
+	return context.WithTimeout(context.WithoutCancel(ctx), timeout)
 }

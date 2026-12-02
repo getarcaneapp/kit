@@ -133,7 +133,12 @@ func (s *Service) applyTargetedRecords(ctx context.Context, records []ImageUpdat
 			continue
 		}
 		// Applied records are cleared even after cancellation; their containers already changed.
-		if err = s.config.PendingStore.ClearImageUpdateRecord(context.WithoutCancel(ctx), state.record); err != nil {
+		clearDetached, cancelClearDetached := s.detachedCtx(ctx)
+		clearCtx, cancelClear := s.opCtx(clearDetached)
+		err = s.config.PendingStore.ClearImageUpdateRecord(clearCtx, state.record)
+		cancelClear()
+		cancelClearDetached()
+		if err != nil {
 			return fmt.Errorf("clear applied pending record: %w", err)
 		}
 	}
