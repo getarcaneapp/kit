@@ -325,10 +325,10 @@ func (b *Service) performDockerBuild(
 	buildContext io.Reader,
 	buildOpts dockerclient.ImageBuildOptions,
 	progressWriter io.Writer,
-) (retErr error) {
+) (digest string, retErr error) {
 	buildSession, err := session.NewSession(ctx, "")
 	if err != nil {
-		return err
+		return "", err
 	}
 	buildSession.Allow(b.dockerAuthProvider())
 	// keep: buildOpts is a by-value copy; SessionID only known after session creation
@@ -351,13 +351,11 @@ func (b *Service) performDockerBuild(
 
 	resp, err := dockerClient.ImageBuild(ctx, buildContext, buildOpts)
 	if err != nil {
-		return err
+		return "", err
 	}
 
-	return errors.Join(
-		renderDockerBuildStream(ctx, resp.Body, progressWriter),
-		resp.Body.Close(),
-	)
+	digest, renderErr := renderDockerBuildStream(ctx, resp.Body, progressWriter)
+	return digest, errors.Join(renderErr, resp.Body.Close())
 }
 
 func (b *Service) pushDockerImages(
@@ -470,7 +468,7 @@ func (b *Service) buildWithDocker(ctx context.Context, req types.BuildRequest, p
 		return nil, buildOptsErr
 	}
 
-	err = b.performDockerBuild(ctx, dockerClient, buildContext, buildOpts, progressWriter)
+	digest, err := b.performDockerBuild(ctx, dockerClient, buildContext, buildOpts, progressWriter)
 	if err != nil {
 		return nil, err
 	}
@@ -484,6 +482,7 @@ func (b *Service) buildWithDocker(ctx context.Context, req types.BuildRequest, p
 
 	return &types.BuildResult{
 		Provider: "local",
+		Digest:   digest,
 		Tags:     req.Tags,
 	}, nil
 }

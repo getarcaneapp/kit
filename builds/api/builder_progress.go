@@ -10,6 +10,7 @@ import (
 	controlapi "github.com/moby/buildkit/api/services/control"
 	buildkit "github.com/moby/buildkit/client"
 	"github.com/moby/buildkit/util/progress/progressui"
+	dockerbuild "github.com/moby/moby/api/types/build"
 	"github.com/moby/moby/api/types/jsonstream"
 	"github.com/moby/moby/client/pkg/jsonmessage"
 )
@@ -55,7 +56,7 @@ func streamSolveStatus(ctx context.Context, ch chan *buildkit.SolveStatus, w io.
 // text the docker CLI prints in non-TTY mode. BuildKit trace aux frames are
 // decoded into solve statuses and rendered in plain progress mode; everything
 // else (classic status/stream lines, errors) renders via jsonmessage.
-func renderDockerBuildStream(ctx context.Context, reader io.Reader, w io.Writer) error {
+func renderDockerBuildStream(ctx context.Context, reader io.Reader, w io.Writer) (string, error) {
 	// The progress display goroutine and the jsonmessage renderer below write
 	// to w concurrently; serialize so callers can pass any plain writer.
 	w = &syncWriter{w: w}
@@ -66,25 +67,34 @@ func renderDockerBuildStream(ctx context.Context, reader io.Reader, w io.Writer)
 		displayDone <- streamSolveStatus(ctx, statusCh, w)
 	}()
 
+	var digest string
 	aux := func(msg jsonstream.Message) {
-		if msg.ID != "moby.buildkit.trace" || msg.Aux == nil {
+		if msg.Aux == nil {
 			return
 		}
-		var dt []byte
-		if err := json.Unmarshal(*msg.Aux, &dt); err != nil {
-			return
-		}
-		var resp controlapi.StatusResponse
-		if err := resp.UnmarshalVT(dt); err != nil {
-			return
-		}
-		select {
-		case statusCh <- buildkit.NewSolveStatus(&resp):
-		case <-ctx.Done():
+		switch msg.ID {
+		case "moby.image.id":
+			var result dockerbuild.Result
+			if err := json.Unmarshal(*msg.Aux, &result); err == nil && result.ID != "" {
+				digest = result.ID
+			}
+		case "moby.buildkit.trace":
+			var dt []byte
+			if err := json.Unmarshal(*msg.Aux, &dt); err != nil {
+				return
+			}
+			var resp controlapi.StatusResponse
+			if err := resp.UnmarshalVT(dt); err != nil {
+				return
+			}
+			select {
+			case statusCh <- buildkit.NewSolveStatus(&resp):
+			case <-ctx.Done():
+			}
 		}
 	}
 
 	err := jsonmessage.DisplayJSONMessagesStream(reader, w, 0, false, aux)
 	close(statusCh)
-	return errors.Join(err, <-displayDone)
+	return digest, errors.Join(err, <-displayDone)
 }

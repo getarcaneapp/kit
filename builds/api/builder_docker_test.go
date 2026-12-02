@@ -181,7 +181,7 @@ func TestPerformDockerBuild_KeepsSessionActiveForRegistryAuth(t *testing.T) {
 
 			service := &Service{registryAuthProvider: testCase.registryProvider}
 			var progress bytes.Buffer
-			err = service.performDockerBuild(
+			_, err = service.performDockerBuild(
 				t.Context(),
 				dockerClient,
 				strings.NewReader("build context"),
@@ -260,7 +260,7 @@ func TestPerformDockerBuild_ClosesSessionOnBuildError(t *testing.T) {
 	defer func() { _ = dockerClient.Close() }()
 
 	service := &Service{}
-	err = service.performDockerBuild(
+	_, err = service.performDockerBuild(
 		t.Context(),
 		dockerClient,
 		strings.NewReader("build context"),
@@ -293,7 +293,7 @@ func TestPerformDockerBuild_SucceedsWhenBuildFinishesBeforeSessionDial(t *testin
 		case strings.HasSuffix(r.URL.Path, "/build"):
 			_, _ = io.Copy(io.Discard, r.Body)
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = io.WriteString(w, "{\"stream\":\"cached build\\n\"}\n")
+			_, _ = io.WriteString(w, "{\"stream\":\"cached build\\n\"}\n{\"id\":\"moby.image.id\",\"aux\":{\"ID\":\"sha256:deadbeef\"}}\n")
 		default:
 			http.NotFound(w, r)
 		}
@@ -308,7 +308,7 @@ func TestPerformDockerBuild_SucceedsWhenBuildFinishesBeforeSessionDial(t *testin
 	defer func() { _ = dockerClient.Close() }()
 
 	service := &Service{}
-	err = service.performDockerBuild(
+	digest, err := service.performDockerBuild(
 		t.Context(),
 		dockerClient,
 		strings.NewReader("build context"),
@@ -316,6 +316,7 @@ func TestPerformDockerBuild_SucceedsWhenBuildFinishesBeforeSessionDial(t *testin
 		io.Discard,
 	)
 	require.NoError(t, err)
+	assert.Equal(t, "sha256:deadbeef", digest)
 }
 
 func TestPrepareBuildContext_StagesInlineDockerfile(t *testing.T) {
