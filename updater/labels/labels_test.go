@@ -102,3 +102,12 @@ func TestShouldDisableArcaneServerRedeploy(t *testing.T) {
 		})
 	}
 }
+
+func TestLookupLabelPrefersExactKeyAndFallsBackCaseInsensitively(t *testing.T) {
+	if got, ok := lookupLabel(map[string]string{LabelUpdater: "false", "COM.GETARCANEAPP.ARCANE.UPDATER": "true"}, LabelUpdater); !ok || got != "false" {
+		t.Fatalf("lookupLabel(exact+folded) = %q, %v; want false, true", got, ok)
+	}
+	if got, ok := lookupLabel(map[string]string{"COM.GETARCANEAPP.ARCANE.UPDATER": "false"}, LabelUpdater); !ok || got != "false" {
+		t.Fatalf("lookupLabel(folded) = %q, %v; want false, true", got, ok)
+	}
+}

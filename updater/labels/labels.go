@@ -113,6 +113,9 @@ func hasTruthyLabel(labels map[string]string, target string) bool {
 }
 
 func lookupLabel(labels map[string]string, target string) (string, bool) {
+	if value, ok := labels[target]; ok {
+		return value, true
+	}
 	for key, value := range labels {
 		if strings.EqualFold(key, target) {
 			return value, true
