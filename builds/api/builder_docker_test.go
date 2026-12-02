@@ -36,7 +36,30 @@ type (
 		authConfigs map[string]dockerregistry.AuthConfig
 		calls       atomic.Int32
 	}
+
+	tarEntry struct {
+		header *tar.Header
+		body   string
+	}
 )
+
+func readTarEntries(t *testing.T, r io.ReadCloser) map[string]tarEntry {
+	t.Helper()
+	defer func() { _ = r.Close() }()
+
+	entries := map[string]tarEntry{}
+	tr := tar.NewReader(r)
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return entries
+		}
+		require.NoError(t, err)
+		body, err := io.ReadAll(tr)
+		require.NoError(t, err)
+		entries[strings.TrimSuffix(hdr.Name, "/")] = tarEntry{header: hdr, body: string(body)}
+	}
+}
 
 func TestPrepareDockerBuildInput_RejectsMultiPlatform(t *testing.T) {
 	contextDir := createBuildContextWithDockerfile(t)
@@ -319,7 +342,7 @@ func TestPerformDockerBuild_SucceedsWhenBuildFinishesBeforeSessionDial(t *testin
 	assert.Equal(t, "sha256:deadbeef", digest)
 }
 
-func TestPrepareBuildContext_StagesInlineDockerfile(t *testing.T) {
+func TestOpenDockerBuildContext_StagesInlineDockerfile(t *testing.T) {
 	contextDir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(contextDir, "app.txt"), []byte("hello\n"), 0o644))
 
@@ -332,20 +355,15 @@ func TestPrepareBuildContext_StagesInlineDockerfile(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, reportProgress)
 
-	buildContextDir, dockerfileForBuild, cleanup, err := prepareBuildContext(input.buildFilesystemInput)
+	buildContext, dockerfileForBuild, err := openDockerBuildContext(input.buildFilesystemInput)
 	require.NoError(t, err)
-	defer cleanup()
 
-	contents, err := os.ReadFile(filepath.Join(buildContextDir, filepath.FromSlash(dockerfileForBuild)))
-	require.NoError(t, err)
-	assert.Equal(t, "FROM alpine:3.20\nCOPY app.txt /app.txt\n", string(contents))
-
-	appContents, err := os.ReadFile(filepath.Join(buildContextDir, "app.txt"))
-	require.NoError(t, err)
-	assert.Equal(t, "hello\n", string(appContents))
+	entries := readTarEntries(t, buildContext)
+	assert.Equal(t, "FROM alpine:3.20\nCOPY app.txt /app.txt\n", entries[dockerfileForBuild].body)
+	assert.Equal(t, "hello\n", entries["app.txt"].body)
 }
 
-func TestPrepareBuildContext_StagesDockerfileExcludedByDockerignore(t *testing.T) {
+func TestOpenDockerBuildContext_StagesDockerfileExcludedByDockerignore(t *testing.T) {
 	contextDir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(contextDir, "Dockerfile"), []byte("FROM alpine:3.20\n"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(contextDir, ".dockerignore"), []byte("**/Dockerfile*\n"), 0o644))
@@ -360,23 +378,16 @@ func TestPrepareBuildContext_StagesDockerfileExcludedByDockerignore(t *testing.T
 	require.NoError(t, err)
 	assert.False(t, reportProgress)
 
-	buildContextDir, dockerfileForBuild, cleanup, err := prepareBuildContext(input.buildFilesystemInput)
+	buildContext, dockerfileForBuild, err := openDockerBuildContext(input.buildFilesystemInput)
 	require.NoError(t, err)
-	defer cleanup()
 
-	assert.NotEqual(t, contextDir, buildContextDir)
 	assert.Equal(t, ".arcane.external.Dockerfile", dockerfileForBuild)
-
-	contents, err := os.ReadFile(filepath.Join(buildContextDir, dockerfileForBuild))
-	require.NoError(t, err)
-	assert.Equal(t, "FROM alpine:3.20\n", string(contents))
-
-	appContents, err := os.ReadFile(filepath.Join(buildContextDir, "app.txt"))
-	require.NoError(t, err)
-	assert.Equal(t, "hello\n", string(appContents))
+	entries := readTarEntries(t, buildContext)
+	assert.Equal(t, "FROM alpine:3.20\n", entries[dockerfileForBuild].body)
+	assert.Equal(t, "hello\n", entries["app.txt"].body)
 }
 
-func TestPrepareBuildContext_AppliesDockerignoreWhenStaging(t *testing.T) {
+func TestOpenDockerBuildContext_AppliesDockerignoreWhenStaging(t *testing.T) {
 	contextDir := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(contextDir, "secret"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(contextDir, "secret", "key"), []byte("x"), 0o644))
@@ -386,22 +397,20 @@ func TestPrepareBuildContext_AppliesDockerignoreWhenStaging(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(contextDir, "app.txt"), []byte("hello\n"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(contextDir, ".dockerignore"), []byte("secret\nlogs\n!logs/keep.log\n"), 0o644))
 
-	buildContextDir, _, cleanup, err := prepareBuildContext(buildFilesystemInput{
+	buildContext, _, err := openDockerBuildContext(buildFilesystemInput{
 		contextDir:           contextDir,
 		relDockerfile:        ".arcane.inline.Dockerfile",
 		dockerfileInline:     "FROM alpine:3.20\n",
 		dockerfileOutsideCtx: true,
 	})
 	require.NoError(t, err)
-	defer cleanup()
 
-	for _, gone := range []string{"secret", "logs/a.log"} {
-		_, statErr := os.Lstat(filepath.Join(buildContextDir, filepath.FromSlash(gone)))
-		require.ErrorIs(t, statErr, os.ErrNotExist, gone)
+	entries := readTarEntries(t, buildContext)
+	for _, gone := range []string{"secret", "secret/key", "logs/a.log"} {
+		assert.NotContains(t, entries, gone)
 	}
 	for _, kept := range []string{"app.txt", "logs/keep.log", ".dockerignore", ".arcane.inline.Dockerfile"} {
-		_, statErr := os.Lstat(filepath.Join(buildContextDir, filepath.FromSlash(kept)))
-		require.NoError(t, statErr, kept)
+		assert.Contains(t, entries, kept)
 	}
 }
 
@@ -416,7 +425,7 @@ func TestDockerfileExcludedByDockerignore_ReturnsScannerError(t *testing.T) {
 	assert.Contains(t, err.Error(), "failed to read .dockerignore")
 }
 
-func TestPrepareBuildContext_StagesDockerfileExcludedByRootedDockerignorePattern(t *testing.T) {
+func TestOpenDockerBuildContext_StagesDockerfileExcludedByRootedDockerignorePattern(t *testing.T) {
 	contextDir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(contextDir, "Dockerfile"), []byte("FROM alpine:3.20\n"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(contextDir, ".dockerignore"), []byte("/Dockerfile\n"), 0o644))
@@ -425,14 +434,12 @@ func TestPrepareBuildContext_StagesDockerfileExcludedByRootedDockerignorePattern
 	require.NoError(t, err)
 	assert.True(t, input.dockerfileOutsideCtx)
 
-	buildContextDir, dockerfileForBuild, cleanup, err := prepareBuildContext(input.buildFilesystemInput)
+	buildContext, dockerfileForBuild, err := openDockerBuildContext(input.buildFilesystemInput)
 	require.NoError(t, err)
-	defer cleanup()
 
 	assert.Equal(t, ".arcane.external.Dockerfile", dockerfileForBuild)
-	contents, err := os.ReadFile(filepath.Join(buildContextDir, dockerfileForBuild))
-	require.NoError(t, err)
-	assert.Equal(t, "FROM alpine:3.20\n", string(contents))
+	entries := readTarEntries(t, buildContext)
+	assert.Equal(t, "FROM alpine:3.20\n", entries[dockerfileForBuild].body)
 }
 
 func TestReadDockerignore_ReturnsOpenError(t *testing.T) {

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"archive/tar"
 	"cmp"
 	"context"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/containerd/platforms"
 	"github.com/docker/cli/cli/config"
@@ -165,159 +167,74 @@ func prepareDockerBuildInput(req types.BuildRequest) (dockerBuildInput, bool, er
 	}, false, nil
 }
 
-func copyFileWithMode(src, dst string, mode os.FileMode) (copyErr error) {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = in.Close() }()
-
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if closeErr := out.Close(); copyErr == nil && closeErr != nil {
-			copyErr = closeErr
-		}
-	}()
-
-	_, err = io.Copy(out, in)
-	if err != nil {
-		return err
-	}
-
-	return nil
-}
-
-// prepareBuildContext returns the directory to send as the classic build
-// context. An inline or outside-context Dockerfile needs a staged copy of the
-// context, filtered by its .dockerignore, with the Dockerfile added.
-func prepareBuildContext(input buildFilesystemInput) (string, string, func(), error) {
-	if input.dockerfileInline == "" && !input.dockerfileOutsideCtx {
-		return input.contextDir, input.relDockerfile, func() {}, nil
-	}
-
-	matcher, _, err := newDockerignoreMatcher(input.contextDir)
-	if err != nil {
-		return "", "", nil, err
-	}
-
-	stagingDir, err := os.MkdirTemp("", "arcane-docker-build-*")
-	if err != nil {
-		return "", "", nil, fmt.Errorf("failed to create temporary build directory: %w", err)
-	}
-
-	// Staged dirs are created writable so their children can be copied in,
-	// then given the source modes once the walk is done.
-	type stagedDir struct {
-		path string
-		mode os.FileMode
-	}
-	var stagedDirs []stagedDir
-	cleanup := func() {
-		for _, dir := range stagedDirs {
-			_ = os.Chmod(dir.path, 0o700)
-		}
-		_ = os.RemoveAll(stagingDir)
-	}
-
-	err = filepath.WalkDir(input.contextDir, func(path string, d os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-
-		relPath, relErr := filepath.Rel(input.contextDir, path)
-		if relErr != nil {
-			return relErr
-		}
-		if relPath == "." {
-			return nil
-		}
-
-		excluded, matchErr := matcher.MatchesOrParentMatches(filepath.ToSlash(relPath))
-		if matchErr != nil {
-			return matchErr
-		}
-		if excluded {
-			// An exception pattern may still re-include something below an excluded dir.
-			return kit.Ternary(d.IsDir() && !matcher.Exclusions(), fs.SkipDir, nil)
-		}
-
-		targetPath := filepath.Join(stagingDir, relPath)
-		info, infoErr := d.Info()
-		if infoErr != nil {
-			return infoErr
-		}
-
-		if d.IsDir() {
-			stagedDirs = append(stagedDirs, stagedDir{
-				path: targetPath,
-				mode: info.Mode(),
-			})
-			return os.MkdirAll(targetPath, 0o700)
-		}
-
-		if d.Type()&os.ModeSymlink != 0 {
-			if mkdirErr := os.MkdirAll(filepath.Dir(targetPath), 0o755); mkdirErr != nil {
-				return mkdirErr
-			}
-			linkTarget, readlinkErr := os.Readlink(path)
-			if readlinkErr != nil {
-				return readlinkErr
-			}
-			return os.Symlink(linkTarget, targetPath) //nolint:gosec // build context staging intentionally preserves symlinks from the user-selected source tree.
-		}
-		if !d.Type().IsRegular() {
-			return nil // a FIFO would block the copy and a device read without limit
-		}
-
-		mkdirErr := os.MkdirAll(filepath.Dir(targetPath), 0o755)
-		if mkdirErr != nil {
-			return mkdirErr
-		}
-
-		return copyFileWithMode(path, targetPath, info.Mode())
-	})
-	if err != nil {
-		cleanup()
-		return "", "", nil, fmt.Errorf("failed to stage build context: %w", err)
-	}
-
-	dockerfile, err := stageDockerfile(input, stagingDir)
-	if err != nil {
-		cleanup()
-		return "", "", nil, err
-	}
-	for _, dir := range slices.Backward(stagedDirs) {
-		if chmodErr := os.Chmod(dir.path, dir.mode); chmodErr != nil {
-			cleanup()
-			return "", "", nil, fmt.Errorf("failed to stage build context: %w", chmodErr)
-		}
-	}
-	return stagingDir, dockerfile, cleanup, nil
-}
-
-// stageDockerfile writes the inline Dockerfile, or a copy of the one outside
-// the context, into dir and returns its name there.
-func stageDockerfile(input buildFilesystemInput, dir string) (string, error) {
+func readStagedDockerfile(input buildFilesystemInput) (string, []byte, os.FileMode, error) {
 	if input.dockerfileInline != "" {
-		if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(input.relDockerfile)), []byte(input.dockerfileInline), 0o600); err != nil {
-			return "", fmt.Errorf("failed to stage inline Dockerfile: %w", err)
-		}
-		return filepath.ToSlash(input.relDockerfile), nil
+		return filepath.ToSlash(input.relDockerfile), []byte(input.dockerfileInline), 0o600, nil
 	}
 
 	const stagedDockerfile = ".arcane.external.Dockerfile"
 	dockerfileInfo, err := os.Stat(input.fullDockerfilePath)
 	if err != nil {
-		return "", fmt.Errorf("failed to stat Dockerfile: %w", err)
+		return "", nil, 0, fmt.Errorf("failed to stat Dockerfile: %w", err)
 	}
-	err = copyFileWithMode(input.fullDockerfilePath, filepath.Join(dir, stagedDockerfile), dockerfileInfo.Mode())
+	data, err := os.ReadFile(input.fullDockerfilePath)
 	if err != nil {
-		return "", fmt.Errorf("failed to stage Dockerfile: %w", err)
+		return "", nil, 0, fmt.Errorf("failed to read Dockerfile: %w", err)
 	}
-	return stagedDockerfile, nil
+	return stagedDockerfile, data, dockerfileInfo.Mode(), nil
+}
+
+// openDockerBuildContext streams the build context tar directly from
+// input.contextDir, injecting an inline or outside-context Dockerfile into the
+// tar stream without copying the context directory to disk.
+func openDockerBuildContext(input buildFilesystemInput) (io.ReadCloser, string, error) {
+	excludes, err := readDockerignore(input.contextDir)
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to create build context: %w", err)
+	}
+
+	buildContext, err := archive.TarWithOptions(input.contextDir, &archive.TarOptions{ExcludePatterns: excludes})
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to create build context: %w", err)
+	}
+
+	if input.dockerfileInline == "" && !input.dockerfileOutsideCtx {
+		return buildContext, input.relDockerfile, nil
+	}
+
+	dockerfileName, dockerfileData, dockerfileMode, err := readStagedDockerfile(input)
+	if err != nil {
+		_ = buildContext.Close()
+		return nil, "", err
+	}
+
+	now := time.Now()
+	wrapped := archive.ReplaceFileTarWrapper(buildContext, map[string]archive.TarModifierFunc{
+		dockerfileName: func(_ string, _ *tar.Header, _ io.Reader) (*tar.Header, []byte, error) {
+			return &tar.Header{
+				Name:       dockerfileName,
+				Mode:       int64(dockerfileMode.Perm()),
+				ModTime:    now,
+				Typeflag:   tar.TypeReg,
+				AccessTime: now,
+				ChangeTime: now,
+			}, dockerfileData, nil
+		},
+	})
+	return wrapped, dockerfileName, nil
+}
+
+// stageDockerfile writes the inline Dockerfile, or a copy of the one outside
+// the context, into dir and returns its name there.
+func stageDockerfile(input buildFilesystemInput, dir string) (string, error) {
+	name, data, mode, err := readStagedDockerfile(input)
+	if err != nil {
+		return "", err
+	}
+	if writeErr := os.WriteFile(filepath.Join(dir, filepath.FromSlash(name)), data, mode); writeErr != nil {
+		return "", fmt.Errorf("failed to stage Dockerfile: %w", writeErr)
+	}
+	return name, nil
 }
 
 func (b *Service) performDockerBuild(
@@ -446,22 +363,9 @@ func (b *Service) buildWithDocker(ctx context.Context, req types.BuildRequest, p
 		return nil, err
 	}
 
-	buildContextDir, dockerfileForBuild, cleanupBuildContext, err := prepareBuildContext(input.buildFilesystemInput)
+	buildContext, dockerfileForBuild, err := openDockerBuildContext(input.buildFilesystemInput)
 	if err != nil {
 		return nil, err
-	}
-	defer cleanupBuildContext()
-
-	var excludes []string
-	if buildContextDir == input.contextDir {
-		excludes, err = readDockerignore(buildContextDir)
-		if err != nil {
-			return nil, fmt.Errorf("failed to create build context: %w", err)
-		}
-	}
-	buildContext, err := archive.TarWithOptions(buildContextDir, &archive.TarOptions{ExcludePatterns: excludes})
-	if err != nil {
-		return nil, fmt.Errorf("failed to create build context: %w", err)
 	}
 	defer func() { _ = buildContext.Close() }()
 
