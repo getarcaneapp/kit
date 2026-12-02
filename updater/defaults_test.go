@@ -125,11 +125,11 @@ func TestDockerClientPreservesCachedClientOnCanceledContext(t *testing.T) {
 
 func TestDefaultPullerAndComposeUpdaterRejectNilDockerClient(t *testing.T) {
 	provider := &fakeDockerClientProvider{}
-	if err := NewImagePuller(provider).PullImage(t.Context(), "nginx:1", nil); !errors.Is(err, ErrDockerClientProviderRequired) {
-		t.Fatalf("PullImage() error = %v, want ErrDockerClientProviderRequired", err)
+	if err := NewImagePuller(provider).PullImage(t.Context(), "nginx:1", nil); !errors.Is(err, ErrNilDockerClient) {
+		t.Fatalf("PullImage() error = %v, want ErrNilDockerClient", err)
 	}
-	if _, err := NewDockerComposeProjectUpdater(provider).ProjectByComposeName(t.Context(), "stack"); !errors.Is(err, ErrDockerClientProviderRequired) {
-		t.Fatalf("ProjectByComposeName() error = %v, want ErrDockerClientProviderRequired", err)
+	if _, err := NewDockerComposeProjectUpdater(provider).ProjectByComposeName(t.Context(), "stack"); !errors.Is(err, ErrNilDockerClient) {
+		t.Fatalf("ProjectByComposeName() error = %v, want ErrNilDockerClient", err)
 	}
 }
 

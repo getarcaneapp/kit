@@ -19,12 +19,6 @@ var (
 	// ErrDockerClientProviderRequired is returned when no Docker client
 	// provider is configured.
 	ErrDockerClientProviderRequired = errors.New("docker client provider is required")
-	// ErrImagePullerRequired is returned when an update needs to pull an image
-	// but no image puller is configured.
-	ErrImagePullerRequired = errors.New("image puller is required")
-	// ErrPendingStoreRequired is returned by ApplyPending when no pending store
-	// is configured.
-	ErrPendingStoreRequired = errors.New("pending store is required")
 	// ErrSelfUpdaterRequired is returned when a container must be handled by
 	// the host application but no SelfUpdater is configured.
 	ErrSelfUpdaterRequired = errors.New("self-update requires a SelfUpdater")

@@ -113,7 +113,7 @@ func (p defaultImagePuller) PullImage(ctx context.Context, imageRef string, prog
 		return fmt.Errorf("docker connect: %w", err)
 	}
 	if dockerClient == nil {
-		return ErrDockerClientProviderRequired
+		return ErrNilDockerClient
 	}
 	authConfig, ok, err := defaultDockerConfigRegistryAuthConfig(ctx, p.logger, imageRef)
 	if err != nil {
