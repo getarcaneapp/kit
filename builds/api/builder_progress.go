@@ -37,12 +37,14 @@ func (s *syncWriter) Write(p []byte) (int, error) {
 // ch is bidirectional because progressui's Display.UpdateFrom requires a
 // bidirectional channel; this function only receives from it.
 func streamSolveStatus(ctx context.Context, ch chan *buildkit.SolveStatus, w io.Writer) error {
+	defer func() {
+		for range ch {
+			// Drain so Solve is never blocked on the status channel after early exit.
+		}
+	}()
+
 	display, err := progressui.NewDisplay(w, progressui.PlainMode)
 	if err != nil {
-		for status := range ch {
-			// Drain so the solve is never blocked on the status channel.
-			_ = status
-		}
 		return err
 	}
 	_, err = display.UpdateFrom(ctx, ch)
