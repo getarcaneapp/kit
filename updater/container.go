@@ -273,10 +273,12 @@ func (s *Service) updateComposeOrStandalone(ctx context.Context, target containe
 		if err != nil {
 			return err
 		}
-		return verifyComposeService(ctx, dockerClient, projectName, serviceName, "", newRef)
+		verifyCtx, cancelVerify := s.opCtx(ctx)
+		defer cancelVerify()
+		return verifyComposeService(verifyCtx, dockerClient, projectName, serviceName, "", newRef)
 	}
 	if projectName != "" && serviceName != "" {
-		project, err := s.config.ProjectUpdater.ProjectByComposeName(ctx, projectName)
+		project, err := s.lookupComposeProject(ctx, nil, projectName)
 		if err == nil {
 			// Never fall back once Compose owns the update, or a standalone recreate could clobber a partial up.
 			opCtx, cancel := s.opCtx(ctx)
@@ -289,7 +291,9 @@ func (s *Service) updateComposeOrStandalone(ctx context.Context, target containe
 			if clientErr != nil {
 				return clientErr
 			}
-			return verifyComposeDigestUpdate(ctx, dockerClient, projectName, serviceName, inspect.Image, newRef)
+			verifyCtx, cancelVerify := s.opCtx(ctx)
+			defer cancelVerify()
+			return verifyComposeDigestUpdate(verifyCtx, dockerClient, projectName, serviceName, inspect.Image, newRef)
 		}
 		s.logger.WarnContext(ctx, "compose project not resolved; falling back to standalone container update",
 			"container", containerSummaryName(target),
