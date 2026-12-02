@@ -2,14 +2,35 @@
 package tagpolicy
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"kit.getarcane.app/semver"
 	"kit.getarcane.app/updater/refs"
 	"kit.getarcane.app/updater/types"
+)
+
+type (
+	// Candidate is an eligible newer tag and its parsed semantic version string.
+	Candidate struct {
+		Tag     string
+		Version string
+	}
+
+	compiledPolicy struct {
+		pattern       *regexp.Regexp
+		constraint    *semver.Constraints
+		versionSubexp int
+	}
+
+	rankedCandidate struct {
+		tag     string
+		version semver.Version
+	}
 )
 
 // Resolve validates policy and picks its strategy: digest unless a constraint or tag pattern is set,
@@ -32,7 +53,7 @@ func Resolve(imageRef string, policy types.Policy) (types.Policy, error) {
 	if err != nil {
 		return policy, err
 	}
-	version, parseErr := parse(parsed.Tag, nil)
+	version, parseErr := (compiledPolicy{versionSubexp: -1}).parse(parsed.Tag)
 	if policy.Constraint == "" && policy.TagPattern == "" && (strategy == "" || (strategy == "auto" && (parseErr != nil || version.Prerelease() != ""))) {
 		return types.Policy{
 			Strategy:   "digest",
@@ -40,7 +61,7 @@ func Resolve(imageRef string, policy types.Policy) (types.Policy, error) {
 			TagPattern: policy.TagPattern,
 		}, nil //nolint:nilerr // Non-version tags intentionally select digest updates in auto mode.
 	}
-	_, err = Select(parsed.Tag, nil, policy)
+	_, _, err = compileAndParseCurrent(parsed.Tag, policy)
 	return types.Policy{
 		Strategy:   "tag",
 		Constraint: policy.Constraint,
@@ -48,32 +69,49 @@ func Resolve(imageRef string, policy types.Policy) (types.Policy, error) {
 	}, err
 }
 
+// Candidates returns current's parsed semantic version and all eligible newer tags in descending
+// preference order (highest version first, then lexically smallest tag), deduplicated by tag name.
+func Candidates(current string, tags []string, policy types.Policy) (string, []Candidate, error) {
+	compiled, currentVersion, err := compileAndParseCurrent(current, policy)
+	if err != nil {
+		return "", nil, err
+	}
+	ranked := make([]rankedCandidate, 0, len(tags))
+	for _, tag := range tags {
+		version, ok := compiled.eligible(tag, currentVersion)
+		if !ok {
+			continue
+		}
+		ranked = append(ranked, rankedCandidate{version: version, tag: tag})
+	}
+	slices.SortFunc(ranked, func(a, b rankedCandidate) int {
+		if c := b.version.Compare(a.version); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.tag, b.tag)
+	})
+	ranked = slices.CompactFunc(ranked, func(a, b rankedCandidate) bool {
+		return a.tag == b.tag
+	})
+	candidates := make([]Candidate, len(ranked))
+	for i, item := range ranked {
+		candidates[i] = Candidate{Tag: item.tag, Version: item.version.String()}
+	}
+	return currentVersion.String(), candidates, nil
+}
+
 // Select returns the highest eligible newer tag, or current when none qualifies.
 // Equal candidate versions are resolved using the lexically smallest tag.
 func Select(current string, tags []string, policy types.Policy) (string, error) {
-	pattern, constraint, err := compile(policy)
+	compiled, currentVersion, err := compileAndParseCurrent(current, policy)
 	if err != nil {
 		return "", err
-	}
-	currentVersion, err := parse(current, pattern)
-	if err != nil {
-		return "", fmt.Errorf("invalid current tag %q: %w", current, err)
-	}
-	if pattern == nil && currentVersion.Prerelease() != "" && (constraint == nil || !constraint.Check(currentVersion)) {
-		return "", fmt.Errorf("current tag %q needs a tag pattern or an explicit constraint admitting its prerelease", current)
 	}
 	selected := current
 	best := currentVersion
 	for _, tag := range tags {
-		version, parseErr := parse(tag, pattern)
-		if parseErr != nil || !version.GreaterThan(currentVersion) {
-			continue
-		}
-		if constraint != nil {
-			if !constraint.Check(version) {
-				continue
-			}
-		} else if version.Prerelease() != "" || version.Major() != currentVersion.Major() || (currentVersion.Major() == 0 && version.Minor() != currentVersion.Minor()) {
+		version, ok := compiled.eligible(tag, currentVersion)
+		if !ok {
 			continue
 		}
 		if version.GreaterThan(best) || (version.Equal(best) && tag < selected) {
@@ -85,24 +123,38 @@ func Select(current string, tags []string, policy types.Policy) (string, error) 
 
 // Version extracts and parses a tag's complete semantic version.
 func Version(tag string, policy types.Policy) (string, error) {
-	pattern, _, err := compile(policy)
+	compiled, err := compile(policy)
 	if err != nil {
 		return "", err
 	}
-	version, err := parse(tag, pattern)
+	version, err := compiled.parse(tag)
 	if err != nil {
 		return "", err
 	}
 	return version.String(), nil
 }
 
-func compile(policy types.Policy) (*regexp.Regexp, *semver.Constraints, error) {
-	var pattern *regexp.Regexp
+func compileAndParseCurrent(current string, policy types.Policy) (compiledPolicy, semver.Version, error) {
+	compiled, err := compile(policy)
+	if err != nil {
+		return compiledPolicy{}, semver.Version{}, err
+	}
+	currentVersion, err := compiled.parse(current)
+	if err != nil {
+		return compiledPolicy{}, semver.Version{}, fmt.Errorf("invalid current tag %q: %w", current, err)
+	}
+	if compiled.pattern == nil && currentVersion.Prerelease() != "" && (compiled.constraint == nil || !compiled.constraint.Check(currentVersion)) {
+		return compiledPolicy{}, semver.Version{}, fmt.Errorf("current tag %q needs a tag pattern or an explicit constraint admitting its prerelease", current)
+	}
+	return compiled, currentVersion, nil
+}
+
+func compile(policy types.Policy) (compiledPolicy, error) {
+	compiled := compiledPolicy{versionSubexp: -1}
 	if policy.TagPattern != "" {
-		var err error
-		pattern, err = regexp.Compile(`\A(?:` + policy.TagPattern + `)\z`)
+		pattern, err := regexp.Compile(`\A(?:` + policy.TagPattern + `)\z`)
 		if err != nil {
-			return nil, nil, fmt.Errorf("invalid tag pattern: %w", err)
+			return compiledPolicy{}, fmt.Errorf("invalid tag pattern: %w", err)
 		}
 		count := 0
 		for _, name := range pattern.SubexpNames() {
@@ -111,29 +163,44 @@ func compile(policy types.Policy) (*regexp.Regexp, *semver.Constraints, error) {
 			}
 		}
 		if count > 1 {
-			return nil, nil, errors.New("tag pattern must have at most one named version capture")
+			return compiledPolicy{}, errors.New("tag pattern must have at most one named version capture")
 		}
+		compiled.pattern = pattern
+		compiled.versionSubexp = pattern.SubexpIndex("version")
 	}
-	var constraint *semver.Constraints
 	if policy.Constraint != "" {
-		var err error
-		constraint, err = semver.NewConstraint(policy.Constraint)
+		constraint, err := semver.NewConstraint(policy.Constraint)
 		if err != nil {
-			return nil, nil, fmt.Errorf("invalid tag constraint: %w", err)
+			return compiledPolicy{}, fmt.Errorf("invalid tag constraint: %w", err)
 		}
+		compiled.constraint = constraint
 	}
-	return pattern, constraint, nil
+	return compiled, nil
 }
 
-func parse(tag string, pattern *regexp.Regexp) (semver.Version, error) {
+func (c compiledPolicy) eligible(tag string, current semver.Version) (semver.Version, bool) {
+	version, err := c.parse(tag)
+	if err != nil || !version.GreaterThan(current) {
+		return semver.Version{}, false
+	}
+	if c.constraint != nil {
+		return version, c.constraint.Check(version)
+	}
+	if version.Prerelease() != "" || version.Major() != current.Major() || (current.Major() == 0 && version.Minor() != current.Minor()) {
+		return semver.Version{}, false
+	}
+	return version, true
+}
+
+func (c compiledPolicy) parse(tag string) (semver.Version, error) {
 	value := tag
-	if pattern != nil {
-		matches := pattern.FindStringSubmatch(tag)
+	if c.pattern != nil {
+		matches := c.pattern.FindStringSubmatch(tag)
 		if matches == nil {
 			return semver.Version{}, errors.New("tag does not match tag pattern")
 		}
-		if index := pattern.SubexpIndex("version"); index >= 0 {
-			value = matches[index]
+		if c.versionSubexp >= 0 {
+			value = matches[c.versionSubexp]
 		}
 	}
 	version, err := semver.ParseStrict(value)

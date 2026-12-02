@@ -104,57 +104,41 @@ func (s *Service) selectImageTag(ctx context.Context, containerID, imageID, imag
 	if err != nil {
 		return unchanged, fmt.Errorf("list image tags: %w", err)
 	}
-	selected, err := tagpolicy.Select(parsed.Tag, tags, policy)
+	currentVersion, candidates, err := tagpolicy.Candidates(parsed.Tag, tags, policy)
 	if err != nil {
 		return unchanged, err
 	}
-	if s.config.TagCandidateFilter != nil {
-		remaining := slices.Clone(tags)
-		for selected != parsed.Tag {
-			targetRef := parsed.RegistryHost + "/" + parsed.Repository + ":" + selected
-			accepted, acceptErr := s.config.TagCandidateFilter.AcceptTag(ctx, types.TagCandidate{
-				CurrentRef: parsed.NormalizedRef,
-				TargetRef:  targetRef,
-				ImageID:    imageID,
-			})
-			if acceptErr != nil && ctx.Err() != nil {
-				return unchanged, ctx.Err()
-			}
-			if acceptErr != nil {
-				s.logger.DebugContext(ctx, "tag candidate filter failed; keeping candidate", "targetRef", targetRef, "error", acceptErr)
-			}
-			if accepted || acceptErr != nil {
-				break
-			}
-			remaining = slices.DeleteFunc(remaining, func(tag string) bool {
-				return tag == selected
-			})
-			if selected, err = tagpolicy.Select(parsed.Tag, remaining, policy); err != nil {
-				return unchanged, err
-			}
+	selected := tagpolicy.Candidate{Tag: parsed.Tag, Version: currentVersion}
+	for _, candidate := range candidates {
+		if s.config.TagCandidateFilter == nil {
+			selected = candidate
+			break
 		}
-	}
-	currentVersion, err := tagpolicy.Version(parsed.Tag, policy)
-	if err != nil {
-		return unchanged, err
-	}
-	targetVersion, err := tagpolicy.Version(selected, policy)
-	if err != nil {
-		return types.CheckResult{
-			ContainerID:    containerID,
-			CurrentRef:     parsed.NormalizedRef,
-			TargetRef:      parsed.NormalizedRef,
-			CurrentVersion: currentVersion,
-		}, err
+		targetRef := parsed.RegistryHost + "/" + parsed.Repository + ":" + candidate.Tag
+		accepted, acceptErr := s.config.TagCandidateFilter.AcceptTag(ctx, types.TagCandidate{
+			CurrentRef: parsed.NormalizedRef,
+			TargetRef:  targetRef,
+			ImageID:    imageID,
+		})
+		if acceptErr != nil && ctx.Err() != nil {
+			return unchanged, ctx.Err()
+		}
+		if acceptErr != nil {
+			s.logger.DebugContext(ctx, "tag candidate filter failed; keeping candidate", "targetRef", targetRef, "error", acceptErr)
+		}
+		if accepted || acceptErr != nil {
+			selected = candidate
+			break
+		}
 	}
 	return types.CheckResult{
 		ContainerID:     containerID,
 		CurrentRef:      parsed.NormalizedRef,
-		TargetRef:       parsed.RegistryHost + "/" + parsed.Repository + ":" + selected,
+		TargetRef:       parsed.RegistryHost + "/" + parsed.Repository + ":" + selected.Tag,
 		CurrentVersion:  currentVersion,
-		TargetVersion:   targetVersion,
-		UpdateType:      kit.Ternary(selected != parsed.Tag, string(UpdateTypeTag), ""),
-		UpdateAvailable: selected != parsed.Tag,
+		TargetVersion:   selected.Version,
+		UpdateType:      kit.Ternary(selected.Tag != parsed.Tag, string(UpdateTypeTag), ""),
+		UpdateAvailable: selected.Tag != parsed.Tag,
 	}, nil
 }
 

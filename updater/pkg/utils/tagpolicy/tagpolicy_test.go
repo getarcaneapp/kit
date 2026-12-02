@@ -1,6 +1,7 @@
 package tagpolicy_test
 
 import (
+	"slices"
 	"testing"
 
 	"kit.getarcane.app/updater/pkg/utils/tagpolicy"
@@ -129,5 +130,28 @@ func TestResolveAutomaticStrategy(t *testing.T) {
 				t.Fatal("selection rules changed")
 			}
 		})
+	}
+}
+
+func TestCandidatesRanksDeduplicatesAndFormatsVersions(t *testing.T) {
+	t.Parallel()
+	currentVersion, candidates, err := tagpolicy.Candidates(
+		"1.0.0",
+		[]string{"1.1.0", "v1.2.0", "1.2.0", "1.2.0", "2.0.0", "0.9.0", "latest"},
+		types.Policy{Strategy: "tag"},
+	)
+	if err != nil {
+		t.Fatalf("Candidates() error = %v", err)
+	}
+	if currentVersion != "1.0.0" {
+		t.Fatalf("currentVersion = %q, want 1.0.0", currentVersion)
+	}
+	want := []tagpolicy.Candidate{
+		{Tag: "1.2.0", Version: "1.2.0"},
+		{Tag: "v1.2.0", Version: "1.2.0"},
+		{Tag: "1.1.0", Version: "1.1.0"},
+	}
+	if !slices.Equal(candidates, want) {
+		t.Fatalf("candidates = %#v, want %#v", candidates, want)
 	}
 }
