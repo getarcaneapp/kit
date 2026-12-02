@@ -50,6 +50,11 @@ type (
 		cancel context.CancelFunc
 		once   sync.Once
 	}
+
+	failOnceClearStore struct {
+		PendingStore
+		failContainerID string
+	}
 )
 
 func newTargetedContainer(id, constraint string) container.InspectResponse {
@@ -818,5 +823,40 @@ func TestApplyPendingMixedComposeTagAndImplicitDependent(t *testing.T) {
 	}
 	if adapter.changes["web"].TargetRef != "docker.io/library/app:1.2.0" || adapter.changes["sidecar"].TargetRef != "sidecar:1.0.0" {
 		t.Fatalf("UpdateServiceImages changes = %#v, want web upgraded and sidecar unchanged", adapter.changes)
+	}
+}
+
+func (s *failOnceClearStore) ClearImageUpdateRecord(ctx context.Context, record ImageUpdateRecord) error {
+	if record.ContainerID == s.failContainerID {
+		return errors.New("transient store failure")
+	}
+	return s.PendingStore.ClearImageUpdateRecord(ctx, record)
+}
+
+func TestApplyPendingTargetedContinuesClearingAfterClearError(t *testing.T) {
+	fixture := &targetedDocker{
+		containers: []container.InspectResponse{newTargetedContainer("one", "1.x"), newTargetedContainer("two", "1.x")},
+		created:    map[string]string{},
+	}
+	store := &failOnceClearStore{
+		PendingStore:    NewMemoryPendingStore(targetedPending("one", "1.2.0"), targetedPending("two", "1.2.0")),
+		failContainerID: "one",
+	}
+	service := newServiceForTest(t, Config{
+		DockerClientProvider: &fakeDockerClientProvider{client: newDockerClientForHandler(t, fixture.handler(t))},
+		PendingStore:         store,
+		ImagePuller:          &fakePuller{},
+	})
+
+	_, err := service.ApplyPending(t.Context(), Options{})
+	if err == nil {
+		t.Fatal("ApplyPending() error = nil, want clear failure")
+	}
+	pending, storeErr := store.PendingImageUpdates(t.Context())
+	if storeErr != nil {
+		t.Fatal(storeErr)
+	}
+	if len(pending) != 1 || pending[0].ContainerID != "one" {
+		t.Fatalf("pending = %#v, want only failed-to-clear record one remaining", pending)
 	}
 }

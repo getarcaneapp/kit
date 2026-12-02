@@ -127,6 +127,7 @@ func (s *Service) applyTargetedRecords(ctx context.Context, records []ImageUpdat
 		failed[result.ResourceID] = failed[result.ResourceID] || result.Status == StatusFailed
 		successful[result.ResourceID] = !failed[result.ResourceID] && (successful[result.ResourceID] || result.Status == StatusUpdated || result.Status == StatusUpToDate)
 	}
+	var clearErrs []error
 	for _, state := range states {
 		if opts.DryRun || state.failed || slices.ContainsFunc(state.targets, func(id string) bool { return !successful[id] }) {
 			continue
@@ -134,12 +135,16 @@ func (s *Service) applyTargetedRecords(ctx context.Context, records []ImageUpdat
 		// Applied records are cleared even after cancellation; their containers already changed.
 		clearDetached, cancelClearDetached := s.detachedCtx(ctx)
 		clearCtx, cancelClear := s.opCtx(clearDetached)
-		err = s.config.PendingStore.ClearImageUpdateRecord(clearCtx, state.record)
+		clearErr := s.config.PendingStore.ClearImageUpdateRecord(clearCtx, state.record)
 		cancelClear()
 		cancelClearDetached()
-		if err != nil {
-			return fmt.Errorf("clear applied pending record: %w", err)
+		if clearErr != nil {
+			s.logger.WarnContext(ctx, "failed to clear applied pending record", "recordId", state.record.ID, "containerId", state.record.ContainerID, "error", clearErr)
+			clearErrs = append(clearErrs, clearErr)
 		}
+	}
+	if len(clearErrs) > 0 {
+		return fmt.Errorf("clear applied pending record: %w", errors.Join(clearErrs...))
 	}
 	return nil
 }
