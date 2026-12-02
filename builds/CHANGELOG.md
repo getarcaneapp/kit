@@ -1,3 +1,36 @@
+## builds/v0.6.2
+
+### Bug fixes
+
+* drain solve status channel after cancellation([095b83d](https://github.com/getarcaneapp/kit/commit/095b83df5d210a5b6243d9e629dba7c7d9b8c6b6) by @kmendell)
+* wait for progress stream before returning on solve error([c1cc4db](https://github.com/getarcaneapp/kit/commit/c1cc4dbeb88fae3408a1548d0ad867c10b1ab83f) by @kmendell)
+* ignore canceled session dial error after docker build finishes([30c0ec6](https://github.com/getarcaneapp/kit/commit/30c0ec63500fde704a1f9c533b3eaff55e8e7108) by @kmendell)
+* forward network, hosts, shm, and ulimits to BuildKit sessions([17994ed](https://github.com/getarcaneapp/kit/commit/17994ededc5092705734abf80f4e89a308430391) by @kmendell)
+* avoid re-applying .dockerignore to staged build context([2289dc6](https://github.com/getarcaneapp/kit/commit/2289dc6ce5fe19e9465d9b90e020c07efa9c2423) by @kmendell)
+* start ImageLoad lazily in BuildKit docker exporter([61629e7](https://github.com/getarcaneapp/kit/commit/61629e752d0a9226658d1a31c3b043e1ba324f6d) by @kmendell)
+* avoid Depot double-close and finish canceled builds cleanly([989f667](https://github.com/getarcaneapp/kit/commit/989f6675aafc2d52f0b52a1304bd27cc189b1b76) by @kmendell)
+* create parent dirs before staging re-included symlinks([a878b2c](https://github.com/getarcaneapp/kit/commit/a878b2c572d8fbaa38e638bc2368229c0b88d99f) by @kmendell)
+* reject backslash traversal in git build context subdir([11d9bf4](https://github.com/getarcaneapp/kit/commit/11d9bf4637b0bb53c6686cc271f51cb664996386) by @kmendell)
+* capture image digest from Docker build stream([c8905a0](https://github.com/getarcaneapp/kit/commit/c8905a031becd11058e238e8c134bd871bbb850c) by @kmendell)
+* fall back to docker config on push and normalize auth map keys([015cd51](https://github.com/getarcaneapp/kit/commit/015cd51c453c09967bb8d8f74e00dbe9cca7d2a1) by @kmendell)
+* trim context dir and validate context/Dockerfile path types([3d95e31](https://github.com/getarcaneapp/kit/commit/3d95e31e980edaa2472ecfddd152d45b45334a89) by @kmendell)
+
+### Performance improvements
+
+* load registry auth configs once per build([0e92f91](https://github.com/getarcaneapp/kit/commit/0e92f913743decfe9ed9d3595a1ca67be5cd3120) by @kmendell)
+* stream staged Dockerfile into tar instead of copying context to disk([e39e1f1](https://github.com/getarcaneapp/kit/commit/e39e1f1039d76f9664d6ad8306f386a48f2472d3) by @kmendell)
+* resolve build filesystem input and .dockerignore once per build([3b5b8eb](https://github.com/getarcaneapp/kit/commit/3b5b8ebb9f33050c1ff2ca73de214ca13a7ddaa8) by @kmendell)
+* avoid per-instruction map allocation when inspecting Dockerfiles([99d29d9](https://github.com/getarcaneapp/kit/commit/99d29d9ccf92dcc5453cbdeca187704cf342d235) by @kmendell)
+
+### Other
+
+* add unit tests for progress stream rendering and contextsource([0483e61](https://github.com/getarcaneapp/kit/commit/0483e612b26493f110387ff7d923981801eb9f23) by @kmendell)
+* remove single-implementation buildProvider and dead code([6feb6ba](https://github.com/getarcaneapp/kit/commit/6feb6ba3fa56694716f0df10100d5576c5ceea98) by @kmendell)
+
+
+
+**Full Changelog**: https://github.com/getarcaneapp/kit/compare/builds/v0.6.1...builds/v0.6.2
+
 ## builds/v0.6.1
 
 ### Bug fixes
