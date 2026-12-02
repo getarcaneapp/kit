@@ -89,10 +89,11 @@ func parseUlimits(values map[string]string) ([]*dockercontainer.Ulimit, error) {
 }
 
 func prepareBuildFilesystemInput(req types.BuildRequest) (buildFilesystemInput, error) {
-	if strings.TrimSpace(req.ContextDir) == "" {
+	rawContextDir := strings.TrimSpace(req.ContextDir)
+	if rawContextDir == "" {
 		return buildFilesystemInput{}, &types.BuildContextDirRequiredError{}
 	}
-	contextDir := filepath.Clean(req.ContextDir)
+	contextDir := filepath.Clean(rawContextDir)
 
 	if strings.TrimSpace(req.DockerfileInline) != "" {
 		return buildFilesystemInput{

@@ -14,13 +14,18 @@ import (
 )
 
 func validateBuildRequest(req types.BuildRequest, providerName string) error {
-	if strings.TrimSpace(req.ContextDir) == "" {
+	rawContextDir := strings.TrimSpace(req.ContextDir)
+	if rawContextDir == "" {
 		return &types.BuildContextDirRequiredError{}
 	}
 
-	contextDir := filepath.Clean(req.ContextDir)
-	if _, err := os.Stat(contextDir); err != nil {
+	contextDir := filepath.Clean(rawContextDir)
+	contextInfo, err := os.Stat(contextDir)
+	if err != nil {
 		return fmt.Errorf("build context not found: %w", err)
+	}
+	if !contextInfo.IsDir() {
+		return fmt.Errorf("build context is not a directory: %s", contextDir)
 	}
 
 	if strings.TrimSpace(req.Dockerfile) != "" && strings.TrimSpace(req.DockerfileInline) != "" {
@@ -77,8 +82,13 @@ func validateBuildRequest(req types.BuildRequest, providerName string) error {
 		return nil
 	}
 	dockerfilePath := cmp.Or(strings.TrimSpace(req.Dockerfile), "Dockerfile")
-	if _, err := os.Stat(kit.Ternary(filepath.IsAbs(dockerfilePath), dockerfilePath, filepath.Join(contextDir, dockerfilePath))); err != nil {
+	fullDockerfilePath := kit.Ternary(filepath.IsAbs(dockerfilePath), dockerfilePath, filepath.Join(contextDir, dockerfilePath))
+	dockerfileInfo, err := os.Stat(fullDockerfilePath)
+	if err != nil {
 		return fmt.Errorf("dockerfile not found: %w", err)
+	}
+	if dockerfileInfo.IsDir() {
+		return fmt.Errorf("dockerfile path is a directory: %s", fullDockerfilePath)
 	}
 
 	return nil

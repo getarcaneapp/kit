@@ -18,7 +18,7 @@ func requiresDirectLocalBuildkitSession(req types.BuildRequest) (bool, error) {
 		return dockerfileRequiresDirectBuildkitSession(req.DockerfileInline)
 	}
 
-	contextDir := filepath.Clean(req.ContextDir)
+	contextDir := filepath.Clean(strings.TrimSpace(req.ContextDir))
 	dockerfilePath := cmp.Or(strings.TrimSpace(req.Dockerfile), "Dockerfile")
 	fullDockerfilePath := kit.Ternary(filepath.IsAbs(dockerfilePath), dockerfilePath, filepath.Join(contextDir, dockerfilePath))
 

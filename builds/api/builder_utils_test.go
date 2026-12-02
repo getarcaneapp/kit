@@ -123,3 +123,28 @@ func TestPrepareDockerBuildInput_ReturnsCommonTypedErrors(t *testing.T) {
 	var typedErr *types.DockerBuildMultiPlatformUnsupportedError
 	assert.ErrorAs(t, err, &typedErr)
 }
+
+func TestValidateBuildRequest_TrimsContextDirAndChecksFileTypes(t *testing.T) {
+	contextDir := createBuildContextWithDockerfile(t)
+
+	err := validateBuildRequest(types.BuildRequest{
+		ContextDir: "  " + contextDir + "  ",
+		Dockerfile: "Dockerfile",
+	}, "local")
+	require.NoError(t, err)
+
+	notADir := filepath.Join(contextDir, "Dockerfile")
+	err = validateBuildRequest(types.BuildRequest{
+		ContextDir: notADir,
+		Dockerfile: "Dockerfile",
+	}, "local")
+	require.ErrorContains(t, err, "build context is not a directory")
+
+	dirAsDockerfile := filepath.Join(contextDir, "dockerfiles")
+	require.NoError(t, os.MkdirAll(dirAsDockerfile, 0o755))
+	err = validateBuildRequest(types.BuildRequest{
+		ContextDir: contextDir,
+		Dockerfile: "dockerfiles",
+	}, "local")
+	require.ErrorContains(t, err, "dockerfile path is a directory")
+}

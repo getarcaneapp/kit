@@ -55,7 +55,8 @@ func NewService(cfg Config) (*Service, error) {
 }
 
 func (b *Service) BuildImage(ctx context.Context, req types.BuildRequest, progressWriter io.Writer, _ string) (*types.BuildResult, error) {
-	if strings.TrimSpace(req.ContextDir) == "" {
+	req.ContextDir = strings.TrimSpace(req.ContextDir)
+	if req.ContextDir == "" {
 		return nil, &types.BuildContextDirRequiredError{}
 	}
 
