@@ -322,7 +322,10 @@ func (s *Service) stopAndRenameStandaloneContainer(ctx context.Context, dockerCl
 	}
 	_ = s.recordEvent(ctx, "container_stop", cnt.ID, name, map[string]any{"action": "updater_stop"})
 
-	opCtx, cancelOp := s.opCtx(ctx)
+	// The container is already stopped; finish wait/rename or restore it even if the caller canceled.
+	detached, cancelDetached := s.detachedCtx(ctx)
+	defer cancelDetached()
+	opCtx, cancelOp := s.opCtx(detached)
 	defer cancelOp()
 	if kit.FromPtr(inspect.HostConfig).AutoRemove {
 		// The daemon removes --rm containers once stopped; wait so the name is free for the recreate.
@@ -334,12 +337,21 @@ func (s *Service) stopAndRenameStandaloneContainer(ctx context.Context, dockerCl
 		if err != nil && !cerrdefs.IsNotFound(err) {
 			return "", fmt.Errorf("remove: %w", err)
 		}
-		_ = s.recordEvent(ctx, "container_delete", cnt.ID, name, map[string]any{"action": "updater_delete"})
+		_ = s.recordEvent(detached, "container_delete", cnt.ID, name, map[string]any{"action": "updater_delete"})
 		return "", nil
 	}
 	if _, err = dockerClient.ContainerRename(opCtx, cnt.ID, client.ContainerRenameOptions{
-		NewName: fmt.Sprintf("%s-arcane-update-%d", strings.TrimPrefix(inspect.Name, "/"), time.Now().Unix()),
+		NewName: fmt.Sprintf("%s-arcane-update-%d", strings.TrimPrefix(inspect.Name, "/"), time.Now().UnixNano()),
 	}); err != nil {
+		if kit.FromPtr(inspect.State).Running || kit.FromPtr(inspect.State).Restarting {
+			startCtx, cancelStart := s.opCtx(detached)
+			_, startErr := dockerClient.ContainerStart(startCtx, cnt.ID, client.ContainerStartOptions{})
+			cancelStart()
+			if startErr != nil {
+				return "", fmt.Errorf("rename: %w; rollback failed: start container: %w", err, startErr)
+			}
+			return "", fmt.Errorf("rename: %w; rollback succeeded", err)
+		}
 		return "", fmt.Errorf("rename: %w", err)
 	}
 	return cnt.ID, nil

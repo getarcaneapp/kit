@@ -51,6 +51,11 @@ type (
 		mutations    int
 		compareFails bool
 	}
+
+	cancelOnEventRecorder struct {
+		cancel context.CancelFunc
+		phase  string
+	}
 )
 
 const (
@@ -955,4 +960,47 @@ func TestUpdateContainerRejectsEmptyAndMissingID(t *testing.T) {
 	if !slices.Equal(inspected, []string{"missing-id"}) {
 		t.Fatalf("inspected = %v, want [missing-id]", inspected)
 	}
+}
+
+func (r cancelOnEventRecorder) RecordEvent(_ context.Context, event Event) error {
+	if event.Phase == r.phase {
+		r.cancel()
+	}
+	return nil
+}
+
+func TestStopAndRenameRestartsContainerOnRenameFailureAndSurvivesCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var operations []string
+	dockerClient := newDockerClientForHandler(t, func(w http.ResponseWriter, r *http.Request) {
+		path := dockerAPIPath(r.URL.Path)
+		switch {
+		case r.Method == http.MethodPost && path == "/containers/old-id/stop":
+			operations = append(operations, "stop:old-id")
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost && path == "/containers/old-id/rename":
+			operations = append(operations, "rename:old-id")
+			http.Error(w, "name conflict", http.StatusConflict)
+		case r.Method == http.MethodPost && path == "/containers/old-id/start":
+			operations = append(operations, "start:old-id")
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, path)
+			http.NotFound(w, r)
+		}
+	})
+	service := newServiceForTest(t, Config{
+		DockerClientProvider: &fakeDockerClientProvider{client: dockerClient},
+		EventRecorder:        cancelOnEventRecorder{cancel: cancel, phase: "container_stop"},
+	})
+
+	_, err := service.stopAndRenameStandaloneContainer(ctx, dockerClient,
+		container.Summary{ID: "old-id", Names: []string{"/app"}},
+		container.InspectResponse{ID: "old-id", Name: "/app", State: &container.State{Running: true}},
+	)
+	if err == nil || !strings.Contains(err.Error(), "rollback succeeded") {
+		t.Fatalf("stopAndRenameStandaloneContainer() error = %v, want rename error with rollback succeeded", err)
+	}
+	assertOperationsInOrder(t, operations, []string{"stop:old-id", "rename:old-id", "start:old-id"})
 }
