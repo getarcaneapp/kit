@@ -779,3 +779,44 @@ func TestApplyPendingCachesComposeProjectLookupsAcrossServices(t *testing.T) {
 		t.Fatalf("ProjectByComposeName calls = %d, want 1", adapter.lookupCalls)
 	}
 }
+
+func TestApplyPendingMixedComposeTagAndImplicitDependent(t *testing.T) {
+	web := newTargetedContainer("web-1", "1.x")
+	web.Config.Labels[docker.ComposeProjectLabelKey] = "stack"
+	web.Config.Labels[docker.ComposeServiceLabelKey] = "web"
+	sidecar := container.InspectResponse{
+		ID:    "sidecar-1",
+		Name:  "/sidecar-1",
+		Image: "sha256:sidecar-old",
+		State: &container.State{Running: true},
+		Config: &container.Config{
+			Image: "sidecar:1.0.0",
+			Labels: map[string]string{
+				docker.ComposeProjectLabelKey: "stack",
+				docker.ComposeServiceLabelKey: "sidecar",
+				labels.LabelDependsOn:         "web-1",
+			},
+		},
+	}
+
+	fixture := &targetedDocker{containers: []container.InspectResponse{web, sidecar}, created: map[string]string{}}
+	adapter := &targetedComposeAdapter{
+		fakeProjectUpdater: fakeProjectUpdater{projects: map[string]ComposeProject{"stack": {ID: "project-stack"}}},
+		fixture:            fixture,
+	}
+	store := NewMemoryPendingStore(targetedPending("web-1", "1.2.0"))
+	service := newServiceForTest(t, Config{
+		DockerClientProvider: &fakeDockerClientProvider{client: newDockerClientForHandler(t, fixture.handler(t))},
+		PendingStore:         store,
+		ImagePuller:          &fakePuller{},
+		ProjectUpdater:       adapter,
+	})
+
+	result, err := service.ApplyPending(t.Context(), Options{})
+	if err != nil || result.Failed != 0 || result.Updated != 1 || result.Restarted != 1 {
+		t.Fatalf("ApplyPending() = %+v, %v", result, err)
+	}
+	if adapter.changes["web"].TargetRef != "docker.io/library/app:1.2.0" || adapter.changes["sidecar"].TargetRef != "sidecar:1.0.0" {
+		t.Fatalf("UpdateServiceImages changes = %#v, want web upgraded and sidecar unchanged", adapter.changes)
+	}
+}

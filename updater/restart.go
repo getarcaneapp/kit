@@ -407,12 +407,13 @@ func (s *Service) applyComposeServiceUpdate(
 
 	labels := labelsFromInspect(*plan.inspect)
 	projectName, serviceName := docker.ComposeProjectLabel(labels), docker.ComposeServiceLabel(labels)
-	if group.tagChanges && projectErr != nil {
+	serviceTagChanged := isComposeTagChange(plan.inspect, plan.newRef)
+	if serviceTagChanged && projectErr != nil {
 		return standaloneRestartResult(name, plan, StatusFailed, projectErr.Error())
 	}
 	verifyCtx, cancel := s.opCtx(ctx)
 	var verifyErr error
-	if group.tagChanges {
+	if serviceTagChanged {
 		verifyErr = verifyComposeService(verifyCtx, dockerClient, projectName, serviceName, "", plan.newRef)
 	} else {
 		verifyErr = verifyComposeDigestUpdate(verifyCtx, dockerClient, projectName, serviceName, kit.Ternary(plan.implicit, "", match.CurrentContainerImageID(plan.cnt, plan.inspect)), plan.newRef)
