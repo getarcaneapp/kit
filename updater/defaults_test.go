@@ -1,6 +1,7 @@
 package updater
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -85,6 +86,39 @@ func TestDefaultDockerClientProviderCachesAndRecreatesAfterPingFailure(t *testin
 	}
 	if pingCalls < 4 {
 		t.Fatalf("pingCalls = %d, want at least 4", pingCalls)
+	}
+}
+
+func TestDockerClientPreservesCachedClientOnCanceledContext(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if dockerAPIPath(r.URL.Path) != "/_ping" {
+			http.Error(w, "unexpected path: "+r.URL.Path, http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte("OK"))
+	}))
+	t.Cleanup(server.Close)
+
+	provider := NewDockerClientProvider(client.WithHost(server.URL), client.WithAPIVersion("1.41"))
+	t.Cleanup(func() { _ = provider.Close() })
+
+	first, err := provider.DockerClient(t.Context())
+	if err != nil {
+		t.Fatalf("first DockerClient() error = %v", err)
+	}
+
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err = provider.DockerClient(canceled); err == nil {
+		t.Fatal("DockerClient(canceled) error = nil, want context canceled")
+	}
+
+	second, err := provider.DockerClient(t.Context())
+	if err != nil {
+		t.Fatalf("second DockerClient() error = %v", err)
+	}
+	if second != first {
+		t.Fatal("canceled context evicted and replaced the cached Docker client")
 	}
 }
 

@@ -62,6 +62,9 @@ func (p *DockerClient) DockerClient(ctx context.Context) (*client.Client, error)
 	}
 	if dockerClient := p.client.Load(); dockerClient != nil {
 		if _, err := dockerClient.Ping(ctx, client.PingOptions{}); err != nil {
+			if ctx != nil && ctx.Err() != nil {
+				return nil, fmt.Errorf("ping docker daemon: %w", err)
+			}
 			var closeErr error
 			if p.client.CompareAndSwap(dockerClient, nil) {
 				closeErr = dockerClient.Close()
