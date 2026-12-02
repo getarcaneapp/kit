@@ -218,3 +218,26 @@ func TestWalkRootFollowSymlinksFailsWhenRootMissing(t *testing.T) {
 		t.Fatalf("walkRoot on missing root with FollowSymlinks = %v, want ErrNotExist", walkErr)
 	}
 }
+
+func TestWalkKeepsWatchedSortedAndUnique(t *testing.T) {
+	root := t.TempDir()
+	for _, sub := range []string{"c", "a", "b/y", "b/x"} {
+		mkdir(t, root, sub)
+	}
+	tr := newTree([]string{root}, Config[string]{}.resolve())
+	fsw, err := fsnotify.NewWatcher()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = fsw.Close() }()
+
+	if addErr := tr.add(t.Context(), fsw, 0); addErr != nil {
+		t.Fatal(addErr)
+	}
+	if !slices.IsSorted(tr.watched) {
+		t.Fatalf("watched not sorted: %q", tr.watched)
+	}
+	if len(tr.watched) != 6 {
+		t.Fatalf("watched len = %d (%q), want 6", len(tr.watched), tr.watched)
+	}
+}

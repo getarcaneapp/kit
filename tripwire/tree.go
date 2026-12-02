@@ -303,6 +303,9 @@ func (t *tree) dirTarget(path string) (string, bool) {
 // the root subscription. Only an unreadable start directory at depth 0 or a
 // done ctx is returned as an error.
 func (t *tree) walk(ctx context.Context, fsw *fsnotify.Watcher, start frame, emit emitFunc) error {
+	var added []string
+	defer func() { t.trackAll(added) }()
+
 	minDepth := map[fileID]int{}
 	stack := []frame{start}
 	for len(stack) > 0 {
@@ -338,8 +341,8 @@ func (t *tree) walk(ctx context.Context, fsw *fsnotify.Watcher, start frame, emi
 		if skipWalk {
 			continue
 		}
-		if f.depth > 0 {
-			t.watch(ctx, fsw, f.dir)
+		if f.depth > 0 && t.watch(ctx, fsw, f.dir) {
+			added = append(added, f.dir)
 		}
 
 		leaf := t.maxDepth > 0 && f.depth >= t.maxDepth
@@ -456,20 +459,33 @@ func (t *tree) ancestors(logical string) *ancestor {
 	return chain
 }
 
-func (t *tree) watch(ctx context.Context, fsw *fsnotify.Watcher, path string) {
+func (t *tree) watch(ctx context.Context, fsw *fsnotify.Watcher, path string) bool {
 	if err := fsw.Add(path); err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			t.log.WarnContext(ctx, "tripwire: failed to watch directory", "path", path, "error", err)
 		}
-		return
+		return false
 	}
-	t.track(path)
+	return true
 }
 
 // track records a subscribed directory in the sorted watched set.
 func (t *tree) track(path string) {
 	if i, found := slices.BinarySearch(t.watched, path); !found {
 		t.watched = slices.Insert(t.watched, i, path)
+	}
+}
+
+// trackAll merges a batch of newly subscribed directories into t.watched.
+func (t *tree) trackAll(paths []string) {
+	switch len(paths) {
+	case 0:
+	case 1:
+		t.track(paths[0])
+	default:
+		t.watched = append(t.watched, paths...)
+		slices.Sort(t.watched)
+		t.watched = slices.Compact(t.watched)
 	}
 }
 
