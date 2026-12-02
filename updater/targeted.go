@@ -117,12 +117,8 @@ func (s *Service) applyTargetedRecords(ctx context.Context, records []ImageUpdat
 		propagateImplicitRestarts(unitScan)
 		// A pulled unit finishes its recreate even after the run is cancelled.
 		recreateCtx, cancelRecreate := s.detachedCtx(ctx)
-		restarted, restartErr := s.executeRestartPlans(recreateCtx, dockerClient, s.sortRestartCandidates(ctx, unitScan), scan.plansByName, projects)
+		results = append(results, s.executeRestartPlans(recreateCtx, dockerClient, s.sortRestartCandidates(ctx, unitScan), scan.plansByName, projects)...)
 		cancelRecreate()
-		if restartErr != nil {
-			return restartErr
-		}
-		results = append(results, restarted...)
 	}
 
 	successful, failed := map[string]bool{}, map[string]bool{}

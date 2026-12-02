@@ -18,7 +18,6 @@ type (
 	// ContainerWithDeps represents a container and its restart dependencies.
 	ContainerWithDeps struct {
 		Container   container.Summary
-		Inspect     container.InspectResponse
 		Name        string
 		Links       []string
 		DependsOn   []string
@@ -73,7 +72,6 @@ func ExtractContainerDeps(ctx context.Context, logger *slog.Logger, name string,
 	deps, hasDeps := kit.FromPtr(inspect.Config).Labels[labels.LabelDependsOn]
 	c := ContainerWithDeps{
 		Container: cnt,
-		Inspect:   inspect,
 		Name:      name,
 		Links:     links,
 		DependsOn: kit.Ternary(hasDeps, kit.TrimNonEmpty(strings.Split(deps, ",")), nil),

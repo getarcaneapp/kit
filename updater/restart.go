@@ -121,7 +121,7 @@ func (s *Service) RestartContainersUsingOldImages(ctx context.Context, targets R
 		containers:       containers,
 	}
 	propagateImplicitRestarts(scan)
-	return s.executeRestartPlans(ctx, dockerClient, s.sortRestartCandidates(ctx, scan), scan.plansByName, composeProjectCache{})
+	return s.executeRestartPlans(ctx, dockerClient, s.sortRestartCandidates(ctx, scan), scan.plansByName, composeProjectCache{}), nil
 }
 
 // propagateImplicitRestarts marks dependents of restarting containers until the set stops growing.
@@ -241,7 +241,7 @@ func (s *Service) executeRestartPlans(
 	sorted []deps.ContainerWithDeps,
 	plansByName map[string]*restartPlan,
 	projects composeProjectCache,
-) ([]ResourceResult, error) {
+) []ResourceResult {
 	composeGroups := s.buildComposeGroups(ctx, sorted, plansByName, projects)
 	projectErrs := map[string]error{}
 	var results []ResourceResult
@@ -324,7 +324,7 @@ func (s *Service) executeRestartPlans(
 			results[index] = standaloneRestartResult(name, plan, StatusUpdated, "")
 		}
 	}
-	return results, nil
+	return results
 }
 
 // updateStandaloneRestartCandidates stops dependents before what they depend on, then recreates in
