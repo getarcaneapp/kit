@@ -261,7 +261,7 @@ func (s *Service) targetRecordPlan(
 		return nil, reason, nil
 	}
 	current := inspect.Config.Image
-	if refs.IsDigestPinnedReference(current) || refs.IsImageIDLikeReference(current) {
+	if refs.IsImmutableReference(current) {
 		return nil, "", errors.New("immutable image reference")
 	}
 	oldRef, newRef := refs.NormalizeImageUpdateRef(record.ImageRef()), refs.NormalizeImageUpdateRef(record.NewImageRef())

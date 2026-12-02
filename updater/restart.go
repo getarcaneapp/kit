@@ -67,9 +67,8 @@ func (s *Service) RestartContainersUsingOldImages(ctx context.Context, targets R
 	for _, summary := range listResult.Items {
 		optedOut := isExcluded(excluded, summary.ID, summary.Names...) || policy.IsUpdateDisabled(summary.Labels)
 		name := containerSummaryName(summary)
-		if (proxy != "" && isExcluded(map[string]bool{proxy: true}, summary.ID, summary.Names...)) || (optedOut && !targets.IgnoreSettingsExclusions) ||
-			policy.UnmanagedReason(summary.Labels) != "" ||
-			(policy.IsSwarmTask(summary.Labels) && !s.isSelfUpdateCandidate(summary.ID, summary.Labels)) {
+		if (proxy != "" && isExcluded(map[string]bool{proxy: true}, summary.ID, summary.Names...)) ||
+			s.eligibilityReason(summary.ID, summary.Names, summary.Labels, excluded, exclusionPolicy(!targets.IgnoreSettingsExclusions)) != "" {
 			continue
 		}
 
@@ -400,15 +399,12 @@ func (s *Service) applyComposeServiceUpdate(
 		return standaloneRestartResult(name, plan, StatusFailed, projectErr.Error())
 	}
 	verifyCtx, cancel := s.opCtx(ctx)
-	oldImageID := ""
-	if !group.tagChanges && !plan.implicit {
-		// A forced update of an unchanged image can only be checked to be running.
-		currentID := match.CurrentContainerImageID(plan.cnt, plan.inspect)
-		if pulled, pulledErr := dockerClient.ImageInspect(verifyCtx, plan.newRef); pulledErr != nil || pulled.ID != currentID {
-			oldImageID = currentID
-		}
+	var verifyErr error
+	if group.tagChanges {
+		verifyErr = verifyComposeService(verifyCtx, dockerClient, projectName, serviceName, "", plan.newRef)
+	} else {
+		verifyErr = verifyComposeDigestUpdate(verifyCtx, dockerClient, projectName, serviceName, kit.Ternary(plan.implicit, "", match.CurrentContainerImageID(plan.cnt, plan.inspect)), plan.newRef)
 	}
-	verifyErr := verifyComposeService(verifyCtx, dockerClient, projectName, serviceName, oldImageID, kit.Ternary(group.tagChanges, plan.newRef, ""))
 	cancel()
 	if verifyErr != nil {
 		return standaloneRestartResult(name, plan, StatusFailed, kit.Ternary(projectErr != nil,

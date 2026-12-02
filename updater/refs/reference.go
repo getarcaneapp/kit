@@ -79,7 +79,7 @@ func NormalizeImageUpdateRefMapKeys(refToValue map[string]string) map[string]str
 func PreserveConfiguredRef(configuredRef, targetRef string) string {
 	configuredRef = strings.TrimSpace(configuredRef)
 	targetRef = strings.TrimSpace(targetRef)
-	if configuredRef == "" || IsImageIDLikeReference(targetRef) || IsDigestPinnedReference(targetRef) {
+	if configuredRef == "" || IsImmutableReference(targetRef) {
 		return targetRef
 	}
 	configured, err := NormalizeReference(configuredRef)
@@ -123,12 +123,17 @@ func IsDigestPinnedReference(imageRef string) bool {
 	return ok
 }
 
+// IsImmutableReference reports whether imageRef pins an exact digest or image ID.
+func IsImmutableReference(imageRef string) bool {
+	return IsDigestPinnedReference(imageRef) || IsImageIDLikeReference(imageRef)
+}
+
 // PullableImageRef picks the reference to pull for a container: its config
 // image, its summary image, then its repo tags. Image IDs and digests never update, so "" means none.
 func PullableImageRef(summaryImage, inspectConfigImage string, repoTags []string) string {
 	for _, imageRef := range append([]string{inspectConfigImage, summaryImage}, repoTags...) {
 		imageRef = strings.TrimSpace(imageRef)
-		if imageRef != "" && imageRef != "<none>:<none>" && !IsImageIDLikeReference(imageRef) && !IsDigestPinnedReference(imageRef) {
+		if imageRef != "" && imageRef != "<none>:<none>" && !IsImmutableReference(imageRef) {
 			return imageRef
 		}
 	}

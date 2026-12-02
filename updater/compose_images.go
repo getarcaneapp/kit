@@ -49,6 +49,18 @@ func isComposeTagChange(inspect *container.InspectResponse, newRef string) bool 
 		(docker.ComposeProjectLabel(config.Labels) != "" || docker.ComposeServiceLabel(config.Labels) != "")
 }
 
+// verifyComposeDigestUpdate verifies that a Compose service is running and, unless the pulled image
+// kept the same ID (as in a forced recreate) or currentImageID is empty, no longer runs currentImageID.
+func verifyComposeDigestUpdate(ctx context.Context, dockerClient *client.Client, projectName, serviceName, currentImageID, targetRef string) error {
+	oldImageID := ""
+	if currentImageID != "" {
+		if pulled, pulledErr := dockerClient.ImageInspect(ctx, targetRef); pulledErr != nil || pulled.ID != currentImageID {
+			oldImageID = currentImageID
+		}
+	}
+	return verifyComposeService(ctx, dockerClient, projectName, serviceName, oldImageID, "")
+}
+
 // verifyComposeService checks that a service has running containers that run targetRef or, without a
 // target, no longer run oldImageID when one is given.
 func verifyComposeService(ctx context.Context, dockerClient *client.Client, projectName, serviceName, oldImageID, targetRef string) error {

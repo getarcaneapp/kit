@@ -72,7 +72,7 @@ func (s *Service) selectImageTag(ctx context.Context, containerID, imageID, imag
 			TargetRef:   imageRef,
 		}, err
 	}
-	if refs.IsDigestPinnedReference(imageRef) || refs.IsImageIDLikeReference(imageRef) {
+	if refs.IsImmutableReference(imageRef) {
 		return types.CheckResult{
 			ContainerID: containerID,
 			CurrentRef:  imageRef,
@@ -207,8 +207,11 @@ func (s *Service) containerEligibility(inspect container.InspectResponse, exclud
 	if inspect.Config == nil {
 		return "container config unavailable"
 	}
-	labels := inspect.Config.Labels
-	if s.config.LabelPolicy.IsSwarmTask(labels) && !s.isSelfUpdateCandidate(inspect.ID, labels) {
+	return s.eligibilityReason(inspect.ID, []string{inspect.Name}, inspect.Config.Labels, excluded, policy)
+}
+
+func (s *Service) eligibilityReason(id string, names []string, labels map[string]string, excluded map[string]bool, policy exclusionPolicy) string {
+	if s.config.LabelPolicy.IsSwarmTask(labels) && !s.isSelfUpdateCandidate(id, labels) {
 		return "swarm service; update at the service level"
 	}
 	if reason := s.config.LabelPolicy.UnmanagedReason(labels); reason != "" {
@@ -220,7 +223,7 @@ func (s *Service) containerEligibility(inspect container.InspectResponse, exclud
 	if s.config.LabelPolicy.IsUpdateDisabled(labels) {
 		return "updates disabled by label"
 	}
-	if isExcluded(excluded, inspect.ID, inspect.Name) {
+	if isExcluded(excluded, id, names...) {
 		return "container excluded by settings"
 	}
 	return ""

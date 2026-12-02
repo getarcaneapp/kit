@@ -74,7 +74,7 @@ func (s *Service) UpdateContainer(ctx context.Context, containerID string, opts 
 		return out, err
 	}
 	reason := s.containerEligibility(inspect, excluded, exclusionPolicy(!opts.IgnoreSettingsExclusions))
-	if reason == "" && (refs.IsDigestPinnedReference(inspect.Config.Image) || refs.IsImageIDLikeReference(inspect.Config.Image)) {
+	if reason == "" && refs.IsImmutableReference(inspect.Config.Image) {
 		reason = "immutable image reference"
 	}
 	if reason != "" {
@@ -228,10 +228,7 @@ func (s *Service) updateComposeOrStandalone(ctx context.Context, target containe
 			if clientErr != nil {
 				return clientErr
 			}
-			// A forced update of an unchanged image can only be checked to be running.
-			pulled, pulledErr := dockerClient.ImageInspect(ctx, newRef)
-			oldImageID := kit.Ternary(pulledErr == nil && pulled.ID == inspect.Image, "", inspect.Image)
-			return verifyComposeService(ctx, dockerClient, projectName, serviceName, oldImageID, "")
+			return verifyComposeDigestUpdate(ctx, dockerClient, projectName, serviceName, inspect.Image, newRef)
 		}
 		s.logger.WarnContext(ctx, "compose project not resolved; falling back to standalone container update",
 			"container", containerSummaryName(target),

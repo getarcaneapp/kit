@@ -194,12 +194,9 @@ func (s *Service) usedImages(ctx context.Context, exclusions exclusionPolicy) (m
 		return nil, err
 	}
 
-	policy := s.config.LabelPolicy
 	out := map[string]struct{}{}
 	for _, summary := range listResult.Items {
-		if (exclusions == enforceSettingsExclusions && (isExcluded(excluded, summary.ID, summary.Names...) || policy.IsUpdateDisabled(summary.Labels))) ||
-			policy.UnmanagedReason(summary.Labels) != "" ||
-			(policy.IsSwarmTask(summary.Labels) && !s.isSelfUpdateCandidate(summary.ID, summary.Labels)) {
+		if s.eligibilityReason(summary.ID, summary.Names, summary.Labels, excluded, exclusions) != "" {
 			continue
 		}
 		if imageRef := refs.NormalizeImageUpdateRef(summary.Image); imageRef != "" && !refs.IsImageIDLikeReference(summary.Image) {
@@ -209,7 +206,7 @@ func (s *Service) usedImages(ctx context.Context, exclusions exclusionPolicy) (m
 		inspectResult, inspectErr := compat.ContainerInspectWithCompatibility(ctx, dockerClient, summary.ID, client.ContainerInspectOptions{})
 		inspect := withConfiguredImage(inspectResult.Container)
 		if inspectErr != nil || inspect.Config == nil ||
-			(exclusions == enforceSettingsExclusions && policy.IsUpdateDisabled(inspect.Config.Labels)) {
+			(exclusions == enforceSettingsExclusions && s.config.LabelPolicy.IsUpdateDisabled(inspect.Config.Labels)) {
 			continue
 		}
 		candidates := []string{inspect.Config.Image}

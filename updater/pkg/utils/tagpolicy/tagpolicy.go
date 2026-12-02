@@ -37,7 +37,7 @@ type (
 // while auto follows stable complete semantic versions and uses digests for other tags.
 func Resolve(imageRef string, policy types.Policy) (types.Policy, error) {
 	strategy := strings.TrimSpace(policy.Strategy)
-	if refs.IsDigestPinnedReference(imageRef) || refs.IsImageIDLikeReference(imageRef) || strategy == "digest" {
+	if refs.IsImmutableReference(imageRef) || strategy == "digest" {
 		return types.Policy{
 			Strategy:   "digest",
 			Constraint: policy.Constraint,
