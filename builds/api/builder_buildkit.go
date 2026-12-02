@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	buildkit "github.com/moby/buildkit/client"
 	"github.com/moby/buildkit/session"
@@ -85,7 +86,7 @@ func parseBuildkitCacheEntries(values []string) ([]buildkit.CacheOptionsEntry, e
 	return entries, nil
 }
 
-func (b *Service) buildSolveOpt(ctx context.Context, req types.BuildRequest, providerName string) (buildkit.SolveOpt, <-chan error, func(), error) {
+func (b *Service) buildSolveOpt(ctx context.Context, req types.BuildRequest, providerName string) (buildkit.SolveOpt, func() error, func(), error) {
 	fsInput, err := prepareBuildFilesystemInput(req)
 	if err != nil {
 		return buildkit.SolveOpt{}, nil, nil, err
@@ -182,61 +183,19 @@ func (b *Service) buildSolveOpt(ctx context.Context, req types.BuildRequest, pro
 		return buildkit.SolveOpt{}, nil, nil, fmt.Errorf("failed to prepare Dockerfile mount: %w", err)
 	}
 
-	exports, loadErrCh, err := func() ([]buildkit.ExportEntry, <-chan error, error) {
-		if providerName == "local" {
-			if !req.Load && !req.Push {
-				return nil, nil, nil
-			}
-			return []buildkit.ExportEntry{{
-				Type:  "moby",
-				Attrs: map[string]string{"name": strings.Join(req.Tags, ",")},
-			}}, nil, nil
-		}
-
-		var exports []buildkit.ExportEntry
-		if req.Push {
-			exports = append(exports, buildkit.ExportEntry{
-				Type: "image",
-				Attrs: map[string]string{
-					"name":           strings.Join(req.Tags, ","),
-					"push":           "true",
-					"oci-mediatypes": "true",
-				},
-			})
-		}
-		if !req.Load {
-			return exports, nil, nil
-		}
-
-		dockerClient, clientErr := b.dockerClientProvider.GetClient(ctx)
-		if clientErr != nil {
-			return nil, nil, fmt.Errorf("failed to connect to Docker: %w", clientErr)
-		}
-
-		pr, pw := io.Pipe()
-		loadErrCh := make(chan error, 1)
-		go func() {
-			defer func() { _ = pr.Close() }()
-			loadResp, loadErr := dockerClient.ImageLoad(ctx, pr)
-			if loadErr != nil {
-				loadErrCh <- loadErr
-				return
-			}
-			defer func() { _ = loadResp.Close() }()
-			loadErrCh <- docker.RenderJSONMessageStream(loadResp, io.Discard)
-		}()
-
-		return append(exports, buildkit.ExportEntry{
-			Type:  "docker",
-			Attrs: kit.Ternary(len(req.Tags) > 0, map[string]string{"name": strings.Join(req.Tags, ",")}, map[string]string{}),
-			Output: func(_ map[string]string) (io.WriteCloser, error) {
-				return pw, nil
-			},
-		}), loadErrCh, nil
-	}()
+	exports, waitLoad, err := b.buildSolveExports(ctx, req, providerName)
 	if err != nil {
 		cleanup()
 		return buildkit.SolveOpt{}, nil, nil, err
+	}
+
+	cleanupAll := cleanup
+	if waitLoad != nil {
+		cleanupDir := cleanup
+		cleanupAll = func() {
+			_ = waitLoad()
+			cleanupDir()
+		}
 	}
 
 	entitlements := kit.TrimNonEmpty(req.Entitlements)
@@ -259,7 +218,85 @@ func (b *Service) buildSolveOpt(ctx context.Context, req types.BuildRequest, pro
 		CacheImports:        cacheImports,
 		Session:             []session.Attachable{b.dockerAuthProvider()},
 		AllowedEntitlements: kit.Unique(entitlements),
-	}, loadErrCh, cleanup, nil
+	}, waitLoad, cleanupAll, nil
+}
+
+func (b *Service) buildSolveExports(ctx context.Context, req types.BuildRequest, providerName string) ([]buildkit.ExportEntry, func() error, error) {
+	if providerName == "local" {
+		if !req.Load && !req.Push {
+			return nil, nil, nil
+		}
+		return []buildkit.ExportEntry{{
+			Type:  "moby",
+			Attrs: map[string]string{"name": strings.Join(req.Tags, ",")},
+		}}, nil, nil
+	}
+
+	var exports []buildkit.ExportEntry
+	if req.Push {
+		exports = append(exports, buildkit.ExportEntry{
+			Type: "image",
+			Attrs: map[string]string{
+				"name":           strings.Join(req.Tags, ","),
+				"push":           "true",
+				"oci-mediatypes": "true",
+			},
+		})
+	}
+	if !req.Load {
+		return exports, nil, nil
+	}
+
+	dockerClient, clientErr := b.dockerClientProvider.GetClient(ctx)
+	if clientErr != nil {
+		return nil, nil, fmt.Errorf("failed to connect to Docker: %w", clientErr)
+	}
+
+	var (
+		mu        sync.Mutex
+		loadErrCh chan error
+		pipeW     *io.PipeWriter
+		waitOnce  sync.Once
+		loadErr   error
+	)
+	waitLoad := func() error {
+		waitOnce.Do(func() {
+			mu.Lock()
+			errCh := loadErrCh
+			pw := pipeW
+			mu.Unlock()
+			if errCh == nil {
+				return
+			}
+			_ = pw.Close()
+			loadErr = <-errCh
+		})
+		return loadErr
+	}
+
+	return append(exports, buildkit.ExportEntry{
+		Type:  "docker",
+		Attrs: kit.Ternary(len(req.Tags) > 0, map[string]string{"name": strings.Join(req.Tags, ",")}, map[string]string{}),
+		Output: func(_ map[string]string) (io.WriteCloser, error) {
+			pr, pw := io.Pipe()
+			errCh := make(chan error, 1)
+			mu.Lock()
+			pipeW = pw
+			loadErrCh = errCh
+			mu.Unlock()
+			go func() {
+				defer func() { _ = pr.Close() }()
+				loadResp, imgLoadErr := dockerClient.ImageLoad(ctx, pr)
+				if imgLoadErr != nil {
+					errCh <- imgLoadErr
+					return
+				}
+				defer func() { _ = loadResp.Close() }()
+				errCh <- docker.RenderJSONMessageStream(loadResp, io.Discard)
+			}()
+			return pw, nil
+		},
+	}), waitLoad, nil
 }
 
 func formatBuildkitExtraHosts(raw []string) string {

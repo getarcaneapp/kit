@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	buildkit "github.com/moby/buildkit/client"
@@ -133,11 +134,13 @@ func TestBuildSolveOpt_LocalPushAndLoadUsesSingleMobyExporter(t *testing.T) {
 
 func TestBuildSolveOpt_NonLocalLoadKeepsDockerExporter(t *testing.T) {
 	contextDir := createBuildkitTestContext(t)
+	var loadCalls atomic.Int32
 	server := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1.54/images/load" {
 			http.NotFound(w, r)
 			return
 		}
+		loadCalls.Add(1)
 		_, _ = io.Copy(io.Discard, r.Body)
 		_ = r.Body.Close()
 		_, _ = w.Write([]byte("{}\n"))
@@ -152,7 +155,7 @@ func TestBuildSolveOpt_NonLocalLoadKeepsDockerExporter(t *testing.T) {
 	require.NoError(t, err)
 
 	b := &Service{dockerClientProvider: testDockerClientProvider{client: client}}
-	solveOpt, loadErrCh, cleanup, err := b.buildSolveOpt(t.Context(), types.BuildRequest{
+	solveOpt, waitLoad, cleanup, err := b.buildSolveOpt(t.Context(), types.BuildRequest{
 		ContextDir: contextDir,
 		Dockerfile: "Dockerfile",
 		Tags:       []string{"arcane.local/app:test"},
@@ -161,15 +164,47 @@ func TestBuildSolveOpt_NonLocalLoadKeepsDockerExporter(t *testing.T) {
 	require.NoError(t, err)
 	defer cleanup()
 
-	require.NotNil(t, loadErrCh)
+	require.NotNil(t, waitLoad)
 	require.Len(t, solveOpt.Exports, 1)
 	assert.Equal(t, "docker", solveOpt.Exports[0].Type)
 	require.NotNil(t, solveOpt.Exports[0].Output)
+	assert.Equal(t, int32(0), loadCalls.Load())
 
 	output, err := solveOpt.Exports[0].Output(nil)
 	require.NoError(t, err)
 	require.NoError(t, output.Close())
-	require.NoError(t, <-loadErrCh)
+	require.NoError(t, waitLoad())
+	assert.Equal(t, int32(1), loadCalls.Load())
+}
+
+func TestBuildSolveOpt_NonLocalLoadSkipsImageLoadWhenNeverExported(t *testing.T) {
+	contextDir := createBuildkitTestContext(t)
+	var loadCalls atomic.Int32
+	server := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		loadCalls.Add(1)
+		http.Error(w, "should not be called", http.StatusInternalServerError)
+	}))
+
+	httpClient := server.Client()
+	client, err := moby.New(
+		moby.WithHost(server.URL),
+		moby.WithHTTPClient(httpClient),
+		moby.WithAPIVersion("1.54"),
+	)
+	require.NoError(t, err)
+
+	b := &Service{dockerClientProvider: testDockerClientProvider{client: client}}
+	_, waitLoad, cleanup, err := b.buildSolveOpt(t.Context(), types.BuildRequest{
+		ContextDir: contextDir,
+		Dockerfile: "Dockerfile",
+		Tags:       []string{"arcane.local/app:test"},
+		Load:       true,
+	}, "depot")
+	require.NoError(t, err)
+
+	cleanup()
+	require.NoError(t, waitLoad())
+	assert.Equal(t, int32(0), loadCalls.Load())
 }
 
 func createBuildkitTestContext(t *testing.T) string {

@@ -143,7 +143,7 @@ func (b *Service) buildWithBuildkitSession(
 		}
 	}()
 
-	solveOpt, loadErrCh, cleanupSolveOpt, err := b.buildSolveOpt(ctx, req, providerName)
+	solveOpt, waitLoad, cleanupSolveOpt, err := b.buildSolveOpt(ctx, req, providerName)
 	if err != nil {
 		buildErr = err
 		return nil, err
@@ -166,8 +166,8 @@ func (b *Service) buildWithBuildkitSession(
 		return nil, err
 	}
 
-	if loadErrCh != nil {
-		if loadErr := <-loadErrCh; loadErr != nil {
+	if waitLoad != nil {
+		if loadErr := waitLoad(); loadErr != nil {
 			buildErr = loadErr
 			return nil, loadErr
 		}
