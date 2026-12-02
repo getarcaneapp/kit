@@ -258,6 +258,9 @@ func prepareBuildContext(input buildFilesystemInput) (string, string, func(), er
 		}
 
 		if d.Type()&os.ModeSymlink != 0 {
+			if mkdirErr := os.MkdirAll(filepath.Dir(targetPath), 0o755); mkdirErr != nil {
+				return mkdirErr
+			}
 			linkTarget, readlinkErr := os.Readlink(path)
 			if readlinkErr != nil {
 				return readlinkErr

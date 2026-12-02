@@ -83,3 +83,24 @@ func TestPrepareBuildContext_StagesReadOnlyDirectories(t *testing.T) {
 	_, err = os.Lstat(dir)
 	assert.ErrorIs(t, err, os.ErrNotExist)
 }
+
+func TestPrepareBuildContext_StagesReincludedSymlink(t *testing.T) {
+	contextDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(contextDir, "logs"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(contextDir, "app.txt"), []byte("hello\n"), 0o644))
+	require.NoError(t, os.Symlink("../app.txt", filepath.Join(contextDir, "logs", "current")))
+	require.NoError(t, os.WriteFile(filepath.Join(contextDir, ".dockerignore"), []byte("logs\n!logs/current\n"), 0o644))
+
+	dir, _, cleanup, err := prepareBuildContext(buildFilesystemInput{
+		contextDir:           contextDir,
+		relDockerfile:        ".arcane.inline.Dockerfile",
+		dockerfileInline:     "FROM alpine:3.20\n",
+		dockerfileOutsideCtx: true,
+	})
+	require.NoError(t, err)
+	defer cleanup()
+
+	target, err := os.Readlink(filepath.Join(dir, "logs", "current"))
+	require.NoError(t, err)
+	assert.Equal(t, "../app.txt", target)
+}
