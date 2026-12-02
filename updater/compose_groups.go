@@ -19,10 +19,33 @@ type (
 		services    []string
 		tagChanges  bool
 	}
+
+	composeProjectLookup struct {
+		err     error
+		project ComposeProject
+	}
+
+	composeProjectCache map[string]composeProjectLookup
 )
 
+func (s *Service) lookupComposeProject(ctx context.Context, cache composeProjectCache, projectName string) (ComposeProject, error) {
+	if cached, ok := cache[projectName]; ok {
+		return cached.project, cached.err
+	}
+	opCtx, cancel := s.opCtx(ctx)
+	project, err := s.config.ProjectUpdater.ProjectByComposeName(opCtx, projectName)
+	cancel()
+	if cache != nil {
+		cache[projectName] = composeProjectLookup{project: project, err: err}
+	}
+	return project, err
+}
+
 // buildComposeGroups groups planned Compose containers by resolved project, flagging conflicting service targets.
-func (s *Service) buildComposeGroups(ctx context.Context, sorted []deps.ContainerWithDeps, plansByName map[string]*restartPlan) map[string]composeGroup {
+func (s *Service) buildComposeGroups(ctx context.Context, sorted []deps.ContainerWithDeps, plansByName map[string]*restartPlan, cache composeProjectCache) map[string]composeGroup {
+	if cache == nil {
+		cache = composeProjectCache{}
+	}
 	groups := map[string]composeGroup{}
 	for _, candidate := range sorted {
 		plan := kit.FromPtr(plansByName[candidate.Name])
@@ -31,7 +54,7 @@ func (s *Service) buildComposeGroups(ctx context.Context, sorted []deps.Containe
 		if plan.newRef == "" || kit.FromPtr(plan.inspect).Config == nil || s.isSelfUpdateCandidate(plan.cnt.ID, labels) || projectName == "" || serviceName == "" {
 			continue
 		}
-		project, err := s.config.ProjectUpdater.ProjectByComposeName(ctx, projectName)
+		project, err := s.lookupComposeProject(ctx, cache, projectName)
 		if err != nil || project.ID == "" {
 			continue
 		}

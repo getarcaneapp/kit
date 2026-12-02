@@ -19,7 +19,7 @@ import (
 
 // preflightComposeImage resolves the Compose project a tag change to newRef must be persisted
 // through, and returns "" when the change needs none.
-func (s *Service) preflightComposeImage(ctx context.Context, containerID string, inspect container.InspectResponse, newRef string) (string, error) {
+func (s *Service) preflightComposeImage(ctx context.Context, containerID string, inspect container.InspectResponse, newRef string, cache composeProjectCache) (string, error) {
 	labels := labelsFromInspect(inspect)
 	if s.isSelfUpdateCandidate(containerID, labels) || !isComposeTagChange(&inspect, newRef) {
 		return "", nil
@@ -31,7 +31,7 @@ func (s *Service) preflightComposeImage(ctx context.Context, containerID string,
 	if _, ok := s.config.ProjectUpdater.(updatetypes.ProjectImageUpdater); !ok {
 		return "", fmt.Errorf("compose project %s requires a ProjectImageUpdater adapter for tag updates", projectName)
 	}
-	project, err := s.config.ProjectUpdater.ProjectByComposeName(ctx, projectName)
+	project, err := s.lookupComposeProject(ctx, cache, projectName)
 	if err != nil {
 		return "", fmt.Errorf("resolve compose project %s for tag update: %w", projectName, err)
 	}

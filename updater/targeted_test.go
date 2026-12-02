@@ -749,3 +749,33 @@ func TestApplyPendingTargetedForceComposeDigestUnchangedSucceeds(t *testing.T) {
 		t.Fatalf("projectUpdater.updateCalls = %v, want 1", projectUpdater.updateCalls)
 	}
 }
+
+func TestApplyPendingCachesComposeProjectLookupsAcrossServices(t *testing.T) {
+	web := newTargetedContainer("web-1", "1.x")
+	web.Config.Labels[docker.ComposeProjectLabelKey] = "stack"
+	web.Config.Labels[docker.ComposeServiceLabelKey] = "web"
+	worker := newTargetedContainer("worker-1", "1.x")
+	worker.Config.Labels[docker.ComposeProjectLabelKey] = "stack"
+	worker.Config.Labels[docker.ComposeServiceLabelKey] = "worker"
+
+	fixture := &targetedDocker{containers: []container.InspectResponse{web, worker}, created: map[string]string{}}
+	adapter := &targetedComposeAdapter{
+		fakeProjectUpdater: fakeProjectUpdater{projects: map[string]ComposeProject{"stack": {ID: "project-stack"}}},
+		fixture:            fixture,
+	}
+	store := NewMemoryPendingStore(targetedPending("web-1", "1.2.0"), targetedPending("worker-1", "1.3.0"))
+	service := newServiceForTest(t, Config{
+		DockerClientProvider: &fakeDockerClientProvider{client: newDockerClientForHandler(t, fixture.handler(t))},
+		PendingStore:         store,
+		ImagePuller:          &fakePuller{},
+		ProjectUpdater:       adapter,
+	})
+
+	result, err := service.ApplyPending(t.Context(), Options{})
+	if err != nil || result.Failed != 0 || result.Updated != 2 {
+		t.Fatalf("ApplyPending() = %+v, %v", result, err)
+	}
+	if adapter.lookupCalls != 1 {
+		t.Fatalf("ProjectByComposeName calls = %d, want 1", adapter.lookupCalls)
+	}
+}

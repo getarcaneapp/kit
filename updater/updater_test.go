@@ -59,6 +59,7 @@ type (
 		projects    map[string]ComposeProject
 		updateCalls []string
 		delay       time.Duration
+		lookupCalls int
 	}
 
 	fakeSelfUpdater struct {
@@ -303,6 +304,7 @@ func (f *fakeProjectUpdater) ProjectByComposeName(ctx context.Context, composeNa
 			return ComposeProject{}, err
 		}
 	}
+	f.lookupCalls++
 	if project, ok := f.projects[composeName]; ok {
 		return project, nil
 	}

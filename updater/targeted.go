@@ -53,13 +53,16 @@ func (s *Service) applyTargetedRecords(ctx context.Context, records []ImageUpdat
 	}
 	proxy := dockerProxyContainerName(dockerClient.DaemonHost())
 	plansByName, markedForRestart := map[string]*restartPlan{}, map[string]bool{}
+	projects := composeProjectCache{}
 	var containers []deps.ContainerWithDeps
 	states := make([]targetedRecord, 0, len(records))
 	for _, record := range records {
 		if !record.NeedsUpdate() {
 			continue
 		}
-		state, planned, collectErr := s.collectTargetRecord(ctx, inspect, listed.Items, proxy, record, excluded, exclusionPolicy(!opts.IgnoreSettingsExclusions), plansByName, markedForRestart, out)
+		state, planned, collectErr := s.collectTargetRecord(
+			ctx, inspect, listed.Items, proxy, record, excluded, exclusionPolicy(!opts.IgnoreSettingsExclusions), plansByName, markedForRestart, projects, out,
+		)
 		if collectErr != nil {
 			return collectErr
 		}
@@ -75,7 +78,7 @@ func (s *Service) applyTargetedRecords(ctx context.Context, records []ImageUpdat
 		containers:       containers,
 	}
 	// All Compose conflicts and adapter capabilities must be checked before pulls.
-	for _, group := range s.buildComposeGroups(ctx, s.sortRestartCandidates(ctx, scan), scan.plansByName) {
+	for _, group := range s.buildComposeGroups(ctx, s.sortRestartCandidates(ctx, scan), scan.plansByName, projects) {
 		if group.err != nil {
 			return group.err
 		}
@@ -114,7 +117,7 @@ func (s *Service) applyTargetedRecords(ctx context.Context, records []ImageUpdat
 		propagateImplicitRestarts(unitScan)
 		// A pulled unit finishes its recreate even after the run is cancelled.
 		recreateCtx, cancelRecreate := s.detachedCtx(ctx)
-		restarted, restartErr := s.executeRestartPlans(recreateCtx, dockerClient, s.sortRestartCandidates(ctx, unitScan), scan.plansByName)
+		restarted, restartErr := s.executeRestartPlans(recreateCtx, dockerClient, s.sortRestartCandidates(ctx, unitScan), scan.plansByName, projects)
 		cancelRecreate()
 		if restartErr != nil {
 			return restartErr
@@ -182,6 +185,7 @@ func (s *Service) collectTargetRecord(
 	exclusions exclusionPolicy,
 	plansByName map[string]*restartPlan,
 	markedForRestart map[string]bool,
+	projects composeProjectCache,
 	out *Result,
 ) (targetedRecord, []deps.ContainerWithDeps, error) {
 	var targets []string
@@ -212,7 +216,7 @@ func (s *Service) collectTargetRecord(
 			continue
 		}
 		targets = append(targets, cnt.ID)
-		plan, reason, planErr := s.targetRecordPlan(ctx, cnt, inspect, record, excluded, exclusions)
+		plan, reason, planErr := s.targetRecordPlan(ctx, cnt, inspect, record, excluded, exclusions, projects)
 		if planErr != nil || reason != "" {
 			failed = true
 			if reason != "" {
@@ -251,6 +255,7 @@ func (s *Service) targetRecordPlan(
 	record ImageUpdateRecord,
 	excluded map[string]bool,
 	exclusions exclusionPolicy,
+	projects composeProjectCache,
 ) (*restartPlan, string, error) {
 	if reason := s.containerEligibility(inspect, excluded, exclusions); reason != "" {
 		return nil, reason, nil
@@ -287,7 +292,7 @@ func (s *Service) targetRecordPlan(
 			return nil, "", errors.New("pending tag is not a newer allowed version")
 		}
 	}
-	if _, err := s.preflightComposeImage(ctx, cnt.ID, inspect, newRef); err != nil {
+	if _, err := s.preflightComposeImage(ctx, cnt.ID, inspect, newRef, projects); err != nil {
 		return nil, "", err
 	}
 	return &restartPlan{

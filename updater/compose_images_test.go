@@ -57,7 +57,7 @@ func TestPreflightComposeImage(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			service := newServiceForTest(t, Config{ProjectUpdater: tt.adapter, SelfContainerID: tt.selfID})
-			_, err := service.preflightComposeImage(t.Context(), "self", container.InspectResponse{Config: &container.Config{Image: "app:1", Labels: tt.labels}}, tt.newRef)
+			_, err := service.preflightComposeImage(t.Context(), "self", container.InspectResponse{Config: &container.Config{Image: "app:1", Labels: tt.labels}}, tt.newRef, nil)
 			if (err != nil) != tt.wantError {
 				t.Fatalf("error = %v, wantError %v", err, tt.wantError)
 			}

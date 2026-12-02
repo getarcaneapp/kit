@@ -100,7 +100,7 @@ func (s *Service) UpdateContainer(ctx context.Context, containerID string, opts 
 	}
 	tagChanged := selection.UpdateAvailable && selection.UpdateType == string(UpdateTypeTag)
 	normalizedRef = selection.TargetRef
-	if _, preflightErr := s.preflightComposeImage(ctx, target.ID, inspect, normalizedRef); preflightErr != nil {
+	if _, preflightErr := s.preflightComposeImage(ctx, target.ID, inspect, normalizedRef, nil); preflightErr != nil {
 		appendResult(out, containerResult(target.ID, name, StatusFailed, preflightErr.Error()))
 		return out, nil
 	}
@@ -195,7 +195,7 @@ func (s *Service) updateComposeOrStandalone(ctx context.Context, target containe
 	}
 	projectName, serviceName := docker.ComposeProjectLabel(containerLabels), docker.ComposeServiceLabel(containerLabels)
 	if isComposeTagChange(&inspect, newRef) {
-		projectID, err := s.preflightComposeImage(ctx, target.ID, inspect, newRef)
+		projectID, err := s.preflightComposeImage(ctx, target.ID, inspect, newRef, nil)
 		if err != nil {
 			return err
 		}
