@@ -157,14 +157,13 @@ func (b *Service) buildWithBuildkitSession(
 	}()
 
 	resp, err := bkSession.Client.Solve(ctx, nil, solveOpt, statusCh)
+	if streamErr := <-streamErrCh; streamErr != nil && !errors.Is(streamErr, context.Canceled) {
+		b.logger.WarnContext(ctx, "build progress stream error", "provider", providerName, "error", streamErr)
+	}
 	if err != nil {
 		err = wrapBuildkitSolveError(err, providerName)
 		buildErr = err
 		return nil, err
-	}
-
-	if streamErr := <-streamErrCh; streamErr != nil && !errors.Is(streamErr, context.Canceled) {
-		b.logger.WarnContext(ctx, "build progress stream error", "provider", providerName, "error", streamErr)
 	}
 
 	if loadErrCh != nil {

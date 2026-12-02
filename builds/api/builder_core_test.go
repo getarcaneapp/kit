@@ -1,9 +1,12 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +15,7 @@ import (
 	"testing"
 
 	configtypes "github.com/docker/cli/cli/config/types"
+	buildkit "github.com/moby/buildkit/client"
 	"github.com/moby/buildkit/session/auth/authprovider"
 	dockerregistry "github.com/moby/moby/api/types/registry"
 	moby "github.com/moby/moby/client"
@@ -181,4 +185,37 @@ func TestBuildImage_DropsBlankPlatforms(t *testing.T) {
 	var multiPlatformErr *types.DockerBuildMultiPlatformUnsupportedError
 	require.NotErrorAs(t, err, &multiPlatformErr)
 	assert.Len(t, <-platformCh, 1)
+}
+
+func TestBuildWithBuildkitSession_WaitsForProgressStreamOnSolveError(t *testing.T) {
+	t.Setenv("DOCKER_CONFIG", t.TempDir())
+	contextDir := createBuildkitTestContext(t)
+
+	bk, err := buildkit.New(t.Context(), "", buildkit.WithContextDialer(func(context.Context, string) (net.Conn, error) {
+		return nil, errors.New("dial failed")
+	}))
+	require.NoError(t, err)
+
+	service := &Service{logger: slog.New(slog.DiscardHandler)}
+	var progress bytes.Buffer
+	_, err = service.buildWithBuildkitSession(
+		t.Context(),
+		types.BuildRequest{
+			ContextDir: contextDir,
+			Dockerfile: "Dockerfile",
+			Tags:       []string{"arcane.local/app:test"},
+			Load:       true,
+		},
+		&progress,
+		"local",
+		&buildSession{
+			Client: bk,
+			Close: func(error) error {
+				return bk.Close()
+			},
+		},
+	)
+	require.Error(t, err)
+	// Reading progress right after return must not race with streamSolveStatus.
+	_ = progress.String()
 }
