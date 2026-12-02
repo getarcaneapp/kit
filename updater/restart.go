@@ -242,12 +242,9 @@ func (s *Service) executeRestartPlans(
 	plansByName map[string]*restartPlan,
 	projects composeProjectCache,
 ) []ResourceResult {
-	composeGroups := s.buildComposeGroups(ctx, sorted, plansByName, projects)
-	projectErrs := map[string]error{}
 	var results []ResourceResult
-	var standalone []deps.ContainerWithDeps
-	standaloneIndexes := map[string]int{}
-	var selfUpdateIndexes []int
+	var claimed []deps.ContainerWithDeps
+	var claimedIndexes []int
 	var endContainerUpdates []func()
 	defer func() {
 		for _, end := range slices.Backward(endContainerUpdates) {
@@ -255,6 +252,8 @@ func (s *Service) executeRestartPlans(
 		}
 	}()
 
+	// Finish missing inspects and acquire per-container locks before grouping Compose services,
+	// so busy or uninspectable siblings are never pulled into a project-wide Compose batch.
 	for _, candidate := range sorted {
 		plan := plansByName[candidate.Name]
 		if plan == nil {
@@ -274,14 +273,27 @@ func (s *Service) executeRestartPlans(
 			results = append(results, standaloneRestartResult(candidate.Name, plan, StatusSkipped, "no matching updated image"))
 			continue
 		}
-
-		// The claim is held through the standalone and self-update passes below.
+		// The claim is held through the Compose, standalone, and self-update passes below.
 		endContainerUpdate, beginErr := s.BeginContainerUpdate(plan.cnt.ID)
 		if beginErr != nil {
 			results = append(results, standaloneRestartResult(candidate.Name, plan, StatusSkipped, beginErr.Error()))
 			continue
 		}
 		endContainerUpdates = append(endContainerUpdates, endContainerUpdate)
+		claimedIndexes = append(claimedIndexes, len(results))
+		claimed = append(claimed, candidate)
+		results = append(results, standaloneRestartResult(candidate.Name, plan, StatusChecked, ""))
+	}
+
+	composeGroups := s.buildComposeGroups(ctx, claimed, plansByName, projects)
+	projectErrs := map[string]error{}
+	var standalone []deps.ContainerWithDeps
+	standaloneIndexes := map[string]int{}
+	var selfUpdateIndexes []int
+
+	for i, candidate := range claimed {
+		index := claimedIndexes[i]
+		plan := plansByName[candidate.Name]
 		labels := labelsFromInspect(*plan.inspect)
 		projectName := docker.ComposeProjectLabel(labels)
 		endProjectStatus := s.BeginProjectUpdate(projectName)
@@ -292,20 +304,20 @@ func (s *Service) executeRestartPlans(
 				break
 			}
 		}
-		res := standaloneRestartResult(candidate.Name, plan, StatusChecked, "")
+		res := results[index]
 		switch {
 		case s.isSelfUpdateCandidate(plan.cnt.ID, labels):
-			selfUpdateIndexes = append(selfUpdateIndexes, len(results))
+			selfUpdateIndexes = append(selfUpdateIndexes, index)
 		case isComposeTagChange(plan.inspect, plan.newRef) && projectID == "":
 			res = standaloneRestartResult(candidate.Name, plan, StatusFailed, "compose tag update project could not be resolved")
 		case projectID != "" && docker.ComposeServiceLabel(labels) != "":
 			res = s.applyComposeServiceUpdate(ctx, dockerClient, candidate.Name, plan, projectID, composeGroups[projectID], projectErrs)
 		default:
-			standaloneIndexes[candidate.Name] = len(results)
+			standaloneIndexes[candidate.Name] = index
 			standalone = append(standalone, candidate)
 		}
 		endProjectStatus()
-		results = append(results, res)
+		results[index] = res
 	}
 
 	if len(standalone) > 0 {

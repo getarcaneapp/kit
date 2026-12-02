@@ -526,6 +526,81 @@ func TestRestartContainersUsingOldImagesOperationTimeoutCancelsSlowStop(t *testi
 	}
 }
 
+func TestRestartContainersExcludesBusyComposeSiblingFromBatch(t *testing.T) {
+	projectUpdater := &fakeProjectUpdater{projects: map[string]ComposeProject{"app": {ID: "project-app", Name: "app"}}}
+	dockerClient := newDockerClientForHandler(t, func(w http.ResponseWriter, r *http.Request) {
+		path := dockerAPIPath(r.URL.Path)
+		filters := r.URL.Query().Get("filters")
+		switch {
+		case path == "/containers/json" && strings.Contains(filters, "com.docker.compose.service=web"):
+			writeDockerJSON(t, w, []container.Summary{{ID: "web-new", ImageID: "sha256:new-app", State: "running"}})
+		case path == "/containers/json":
+			writeDockerJSON(t, w, []container.Summary{
+				{
+					ID:      "web-id",
+					Names:   []string{"/web"},
+					Image:   "app:1",
+					ImageID: "sha256:old-app",
+					Labels:  map[string]string{"com.docker.compose.project": "app", "com.docker.compose.service": "web"},
+					State:   "running",
+				},
+				{
+					ID:      "worker-id",
+					Names:   []string{"/worker"},
+					Image:   "app:1",
+					ImageID: "sha256:old-app",
+					Labels:  map[string]string{"com.docker.compose.project": "app", "com.docker.compose.service": "worker"},
+					State:   "running",
+				},
+			})
+		case path == "/containers/web-id/json":
+			writeDockerJSON(t, w, container.InspectResponse{
+				State:  &container.State{Running: true},
+				ID:     "web-id",
+				Name:   "/web",
+				Image:  "sha256:old-app",
+				Config: &container.Config{Image: "app:1", Labels: map[string]string{"com.docker.compose.project": "app", "com.docker.compose.service": "web"}},
+			})
+		case path == "/containers/worker-id/json":
+			writeDockerJSON(t, w, container.InspectResponse{
+				State:  &container.State{Running: true},
+				ID:     "worker-id",
+				Name:   "/worker",
+				Image:  "sha256:old-app",
+				Config: &container.Config{Image: "app:1", Labels: map[string]string{"com.docker.compose.project": "app", "com.docker.compose.service": "worker"}},
+			})
+		case path == "/images/app:1/json":
+			writeDockerJSON(t, w, image.InspectResponse{ID: "sha256:new-app"})
+		default:
+			http.Error(w, "unexpected path: "+r.Method+" "+r.URL.Path, http.StatusNotFound)
+		}
+	})
+	service := newServiceForTest(t, Config{
+		DockerClientProvider: &fakeDockerClientProvider{client: dockerClient},
+		ProjectUpdater:       projectUpdater,
+	})
+	releaseWorker, err := service.BeginContainerUpdate("worker-id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseWorker()
+
+	results, err := service.RestartContainersUsingOldImages(t.Context(), RestartTargets{ByOldID: map[string]string{"sha256:old-app": "app:1"}})
+	if err != nil {
+		t.Fatalf("RestartContainersUsingOldImages() error = %v", err)
+	}
+	if len(projectUpdater.updateCalls) != 1 || projectUpdater.updateCalls[0] != "project-app:web" {
+		t.Fatalf("projectUpdater.updateCalls = %#v, want [project-app:web] without busy worker", projectUpdater.updateCalls)
+	}
+	statusByName := map[string]ResourceStatus{}
+	for _, res := range results {
+		statusByName[res.ResourceName] = res.Status
+	}
+	if statusByName["web"] != StatusUpdated || statusByName["worker"] != StatusSkipped {
+		t.Fatalf("statuses = %#v, want web=updated and worker=skipped", statusByName)
+	}
+}
+
 func assertOperationsInOrder(t *testing.T, operations, want []string) {
 	t.Helper()
 
