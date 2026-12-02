@@ -439,3 +439,27 @@ func TestDetachedCtxAlwaysCarriesDeadline(t *testing.T) {
 		}
 	}
 }
+
+func TestMemoryPendingStoreKeepsDistinctTagsSharingImageID(t *testing.T) {
+	first := ImageUpdateRecord{ID: "sha256:shared", Repository: "app", Tag: "1.0", HasUpdate: true, UpdateType: UpdateTypeDigest}
+	second := ImageUpdateRecord{ID: "sha256:shared", Repository: "app", Tag: "latest", HasUpdate: true, UpdateType: UpdateTypeDigest}
+	store := NewMemoryPendingStore(first, second)
+
+	records, err := store.PendingImageUpdates(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 2 {
+		t.Fatalf("PendingImageUpdates() = %#v, want 2 records", records)
+	}
+	if err = store.ClearImageUpdateRecord(t.Context(), first); err != nil {
+		t.Fatal(err)
+	}
+	records, err = store.PendingImageUpdates(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 || records[0].Tag != "latest" {
+		t.Fatalf("remaining records = %#v, want only latest", records)
+	}
+}

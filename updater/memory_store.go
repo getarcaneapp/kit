@@ -1,7 +1,6 @@
 package updater
 
 import (
-	"cmp"
 	"context"
 	"maps"
 	"slices"
@@ -20,7 +19,7 @@ type (
 func NewMemoryPendingStore(records ...ImageUpdateRecord) PendingStore {
 	byKey := make(map[string]ImageUpdateRecord, len(records))
 	for _, record := range records {
-		byKey[strconv.Quote(record.ContainerID)+":"+strconv.Quote(cmp.Or(record.ID, record.ImageRef()))] = record
+		byKey[memoryPendingRecordKey(record)] = record
 	}
 	return &memoryPendingStore{records: byKey}
 }
@@ -50,6 +49,10 @@ func (s *memoryPendingStore) ClearImageUpdateRecord(ctx context.Context, record 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	delete(s.records, strconv.Quote(record.ContainerID)+":"+strconv.Quote(cmp.Or(record.ID, record.ImageRef())))
+	delete(s.records, memoryPendingRecordKey(record))
 	return nil
+}
+
+func memoryPendingRecordKey(record ImageUpdateRecord) string {
+	return strconv.Quote(record.ContainerID) + ":" + strconv.Quote(record.ID) + ":" + strconv.Quote(record.ImageRef())
 }
