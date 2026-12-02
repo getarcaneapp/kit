@@ -36,20 +36,30 @@ func (s *Service) UpdateContainer(ctx context.Context, containerID string, opts 
 	out, finish := newTimedResult()
 	defer finish(&err)
 
+	id := strings.TrimSpace(containerID)
+	if id == "" {
+		return nil, fmt.Errorf("%w: %s", ErrContainerNotFound, containerID)
+	}
 	dockerClient, err := s.dockerClient(ctx)
 	if err != nil {
 		return nil, err
 	}
-	filters := make(client.Filters).Add("id", strings.TrimSpace(containerID))
-	containerList, err := dockerClient.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: filters})
+	inspectResult, err := compat.ContainerInspectWithCompatibility(ctx, dockerClient, id, client.ContainerInspectOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("list containers: %w", err)
+		if cerrdefs.IsNotFound(err) {
+			return nil, fmt.Errorf("%w: %s", ErrContainerNotFound, containerID)
+		}
+		return nil, fmt.Errorf("inspect container: %w", err)
 	}
-	if len(containerList.Items) == 0 {
-		return nil, fmt.Errorf("%w: %s", ErrContainerNotFound, containerID)
+	inspect := withConfiguredImage(inspectResult.Container)
+	containerLabels := labelsFromInspect(inspect)
+	target := container.Summary{
+		ID:      cmp.Or(inspect.ID, id),
+		Names:   kit.Ternary(inspect.Name != "", []string{inspect.Name}, nil),
+		Image:   kit.FromPtr(inspect.Config).Image,
+		ImageID: inspect.Image,
+		Labels:  containerLabels,
 	}
-
-	target := containerList.Items[0]
 	name := containerSummaryName(target)
 	endContainerUpdate, err := s.BeginContainerUpdate(target.ID)
 	if err != nil {
@@ -57,13 +67,6 @@ func (s *Service) UpdateContainer(ctx context.Context, containerID string, opts 
 		return out, nil
 	}
 	defer endContainerUpdate()
-	inspectResult, err := compat.ContainerInspectWithCompatibility(ctx, dockerClient, target.ID, client.ContainerInspectOptions{})
-	if err != nil {
-		appendResult(out, containerResult(target.ID, name, StatusFailed, fmt.Sprintf("inspect failed: %v", err)))
-		return out, nil
-	}
-	inspect := withConfiguredImage(inspectResult.Container)
-	containerLabels := labelsFromInspect(inspect)
 	defer s.BeginProjectUpdate(docker.ComposeProjectLabel(containerLabels))()
 
 	excluded, err := s.excludedContainerSet(ctx, exclusionPolicy(!opts.IgnoreSettingsExclusions))

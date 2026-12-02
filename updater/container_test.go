@@ -928,3 +928,31 @@ func TestUpdateStandaloneContainerIgnoresEventRecorderError(t *testing.T) {
 	}
 	assertOperationsInOrder(t, operations, []string{"stop:old-id", "rename:old-id", "create:new", "start:new-id", "remove:old-id"})
 }
+
+func TestUpdateContainerRejectsEmptyAndMissingID(t *testing.T) {
+	var inspected []string
+	dockerClient := newDockerClientForHandler(t, func(w http.ResponseWriter, r *http.Request) {
+		path := dockerAPIPath(r.URL.Path)
+		if r.Method == http.MethodGet && strings.HasPrefix(path, "/containers/") && strings.HasSuffix(path, "/json") {
+			inspected = append(inspected, strings.TrimSuffix(strings.TrimPrefix(path, "/containers/"), "/json"))
+			http.Error(w, `{"message":"No such container"}`, http.StatusNotFound)
+			return
+		}
+		t.Errorf("unexpected request %s %s", r.Method, path)
+		http.NotFound(w, r)
+	})
+	service := newServiceForTest(t, Config{DockerClientProvider: &fakeDockerClientProvider{client: dockerClient}})
+
+	if _, err := service.UpdateContainer(t.Context(), "   ", Options{}); !errors.Is(err, ErrContainerNotFound) {
+		t.Fatalf("UpdateContainer(empty) error = %v, want ErrContainerNotFound", err)
+	}
+	if len(inspected) != 0 {
+		t.Fatalf("empty ID reached Docker: %v", inspected)
+	}
+	if _, err := service.UpdateContainer(t.Context(), "missing-id", Options{}); !errors.Is(err, ErrContainerNotFound) {
+		t.Fatalf("UpdateContainer(missing) error = %v, want ErrContainerNotFound", err)
+	}
+	if !slices.Equal(inspected, []string{"missing-id"}) {
+		t.Fatalf("inspected = %v, want [missing-id]", inspected)
+	}
+}
