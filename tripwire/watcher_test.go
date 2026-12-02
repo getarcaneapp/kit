@@ -498,7 +498,7 @@ func TestStopIsIdempotentAfterStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	if startErr := w.Start(t.Context()); startErr != nil {
-		t.Fatal(err)
+		t.Fatal(startErr)
 	}
 	stopWithin(t, w)
 	stopWithin(t, w)
