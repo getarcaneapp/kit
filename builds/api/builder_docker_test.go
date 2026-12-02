@@ -1,9 +1,11 @@
 package api
 
 import (
+	"archive/tar"
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -564,4 +566,61 @@ func TestPushDockerImages_LoadsRegistryAuthOnce(t *testing.T) {
 	for _, header := range authHeaders {
 		assert.NotEmpty(t, header)
 	}
+}
+
+func TestBuildWithDocker_KeepsStagedDockerfileWhenDockerignoreMatchesPattern(t *testing.T) {
+	t.Setenv("DOCKER_CONFIG", t.TempDir())
+	contextDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(contextDir, ".dockerignore"), []byte("*.Dockerfile\nignored.txt\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(contextDir, "app.txt"), []byte("hello\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(contextDir, "ignored.txt"), []byte("secret\n"), 0o644))
+
+	entriesCh := make(chan []string, 1)
+	server := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/session"):
+			<-r.Context().Done()
+		case strings.HasSuffix(r.URL.Path, "/build"):
+			var names []string
+			tr := tar.NewReader(r.Body)
+			for {
+				hdr, err := tr.Next()
+				if errors.Is(err, io.EOF) {
+					break
+				}
+				if err != nil {
+					http.Error(w, err.Error(), http.StatusInternalServerError)
+					return
+				}
+				names = append(names, hdr.Name)
+			}
+			entriesCh <- names
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, "{\"stream\":\"ok\\n\"}\n")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	server.Start()
+
+	dockerClient, err := dockerclient.New(
+		dockerclient.WithHost("tcp://"+server.Listener.Addr().String()),
+		dockerclient.WithAPIVersion("1.54"),
+	)
+	require.NoError(t, err)
+	defer func() { _ = dockerClient.Close() }()
+
+	service := &Service{dockerClientProvider: testDockerClientProvider{client: dockerClient}}
+	_, err = service.buildWithDocker(t.Context(), types.BuildRequest{
+		ContextDir:       contextDir,
+		DockerfileInline: "FROM alpine:3.20\nCOPY app.txt /app.txt\n",
+		Tags:             []string{"arcane.local/app:test"},
+		Load:             true,
+	}, io.Discard)
+	require.NoError(t, err)
+
+	names := <-entriesCh
+	assert.Contains(t, names, ".arcane.inline.Dockerfile")
+	assert.Contains(t, names, "app.txt")
+	assert.NotContains(t, names, "ignored.txt")
 }

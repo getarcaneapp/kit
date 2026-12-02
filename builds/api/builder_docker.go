@@ -449,9 +449,12 @@ func (b *Service) buildWithDocker(ctx context.Context, req types.BuildRequest, p
 	}
 	defer cleanupBuildContext()
 
-	excludes, err := readDockerignore(buildContextDir)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create build context: %w", err)
+	var excludes []string
+	if buildContextDir == input.contextDir {
+		excludes, err = readDockerignore(buildContextDir)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create build context: %w", err)
+		}
 	}
 	buildContext, err := archive.TarWithOptions(buildContextDir, &archive.TarOptions{ExcludePatterns: excludes})
 	if err != nil {
