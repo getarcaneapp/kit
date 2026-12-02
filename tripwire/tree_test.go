@@ -55,6 +55,35 @@ func TestLocateAtFilesystemRoot(t *testing.T) {
 	if root, rel := testTree("/").locate("/a/b"); root != 0 || rel != filepath.Join("a", "b") {
 		t.Errorf("locate at / = %d, %q", root, rel)
 	}
+	// child at "/" must not emit double slashes.
+	tr := testTree("/")
+	parent := frame{dir: "/", logical: "/"}
+	if got := filepath.Join(parent.dir, "etc"); got != filepath.Join(sep, "etc") {
+		t.Errorf("joined root child = %q", got)
+	}
+	if root, rel := tr.locate(filepath.Clean("//etc")); root != 0 || rel != "etc" || depth(rel) != 1 {
+		t.Errorf("locate cleaned //etc = %d, %q (depth %d)", root, rel, depth(rel))
+	}
+}
+
+func TestLocateDotRoot(t *testing.T) {
+	tr := testTree(".", "/other")
+	tests := []struct {
+		logical string
+		rel     string
+		root    int
+	}{
+		{logical: ".", root: 0, rel: "."},
+		{logical: "compose.yaml", root: 0, rel: "compose.yaml"},
+		{logical: filepath.Join("sub", "compose.yaml"), root: 0, rel: filepath.Join("sub", "compose.yaml")},
+		{logical: "/other/compose.yaml", root: 1, rel: "compose.yaml"},
+		{logical: filepath.Join("..", "outside"), root: -1, rel: ".."},
+	}
+	for _, tt := range tests {
+		if root, rel := tr.locate(tt.logical); root != tt.root || rel != tt.rel {
+			t.Errorf("locate(%q) = %d, %q, want %d, %q", tt.logical, root, rel, tt.root, tt.rel)
+		}
+	}
 }
 
 func TestLogical(t *testing.T) {

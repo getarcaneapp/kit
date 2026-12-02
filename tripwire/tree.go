@@ -90,7 +90,10 @@ func withSep(path string) string {
 
 // within reports whether path is dir or lies beneath it.
 func within(path, dir string) bool {
-	return path == dir || strings.HasPrefix(path, withSep(dir))
+	if path == dir || strings.HasPrefix(path, withSep(dir)) {
+		return true
+	}
+	return dir == "." && path != "" && !filepath.IsAbs(path) && path != ".." && !strings.HasPrefix(path, ".."+sep)
 }
 
 // resolveRealPath evaluates symlinks in path and returns its absolute form.
@@ -137,6 +140,8 @@ func (t *tree) locate(logical string) (int, string) {
 			return i, "."
 		case strings.HasPrefix(logical, root.prefix):
 			return i, logical[len(root.prefix):]
+		case root.path == "." && logical != "" && !filepath.IsAbs(logical) && logical != ".." && !strings.HasPrefix(logical, ".."+sep):
+			return i, logical
 		}
 	}
 	return -1, ".."
@@ -323,8 +328,8 @@ func (t *tree) alias(target, logical string) {
 // subdirectories, and passes everything else to emit.
 func (t *tree) child(parent frame, entry fs.DirEntry, leaf bool, emit emitFunc) (frame, bool) {
 	name := entry.Name()
-	realPath := parent.dir + sep + name
-	logical := parent.logical + sep + name
+	realPath := filepath.Join(parent.dir, name)
+	logical := filepath.Join(parent.logical, name)
 
 	switch {
 	case entry.IsDir():
@@ -384,6 +389,16 @@ func (t *tree) track(path string) {
 // renamed directory's children would otherwise keep reporting under the old
 // path.
 func (t *tree) unwatch(fsw *fsnotify.Watcher, path string) {
+	if path == "." {
+		t.watched = slices.DeleteFunc(t.watched, func(w string) bool {
+			if !within(w, ".") {
+				return false
+			}
+			_ = fsw.Remove(w) // already gone is fine
+			return true
+		})
+		return
+	}
 	prefix := withSep(path)
 	from, _ := slices.BinarySearch(t.watched, prefix)
 	to := from

@@ -1125,3 +1125,29 @@ func TestSharedSymlinkAcrossRelativeAndAbsoluteRoots(t *testing.T) {
 	rec.until(t, "removing the relative root's link must keep the absolute root's watch alive",
 		hasKey(filepath.Join(absRoot, "link", "compose.yaml")))
 }
+
+func TestWatchesDotRootAndSubdirectories(t *testing.T) {
+	root := t.TempDir()
+	mkdir(t, root, "sub")
+	t.Chdir(root)
+
+	rec := &recorder[string]{batches: make(chan Batch[string], 64)}
+	start(t, Config[string]{
+		Roots:    []string{"."},
+		Key:      rootRelKey,
+		OnBatch:  rec.onBatch,
+		Debounce: fastDebounce,
+	})
+
+	write(t, root, "compose.yaml")
+	write(t, root, "sub", "compose.yaml")
+	rec.until(t, "changes in . and its subdirectories should be reported",
+		sawAll(".|compose.yaml", ".|"+filepath.Join("sub", "compose.yaml")))
+
+	// A newly created subdirectory under "." must also be watched.
+	fresh := mkdir(t, root, "fresh")
+	time.Sleep(100 * time.Millisecond)
+	write(t, fresh, "compose.yaml")
+	rec.until(t, "changes in a newly created subdir under . should be reported",
+		hasKey(".|"+filepath.Join("fresh", "compose.yaml")))
+}

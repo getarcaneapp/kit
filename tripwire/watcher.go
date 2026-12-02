@@ -199,6 +199,9 @@ func (w *Watcher[K]) run(ctx context.Context, fsw *fsnotify.Watcher, t *tree) {
 			return
 		case ev, ok := <-fsw.Events:
 			closed = !ok
+			if !closed {
+				ev.Name = filepath.Clean(ev.Name)
+			}
 			switch {
 			case closed:
 			case w.lose(ctx, fsw, t, ev):
