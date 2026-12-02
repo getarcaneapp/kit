@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 )
 
@@ -113,7 +112,7 @@ func (c Config[K]) roots() ([]string, error) {
 			continue
 		}
 		for i, other := range abs {
-			if strings.HasPrefix(full, withSep(other)) || strings.HasPrefix(other, withSep(full)) {
+			if within(full, other) || within(other, full) {
 				return nil, fmt.Errorf("%w: %s and %s", ErrNestedRoots, roots[i], root)
 			}
 		}

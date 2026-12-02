@@ -88,6 +88,11 @@ func withSep(path string) string {
 	return strings.TrimSuffix(path, sep) + sep
 }
 
+// within reports whether path is dir or lies beneath it.
+func within(path, dir string) bool {
+	return path == dir || strings.HasPrefix(path, withSep(dir))
+}
+
 // resolveRealPath evaluates symlinks in path and returns both the symlink-free
 // path and its absolute form.
 func resolveRealPath(path string) (resolved, full string, err error) {
@@ -244,7 +249,7 @@ func (t *tree) dirTarget(path string) (string, bool) {
 		return "", false
 	}
 	for _, root := range t.roots {
-		if root.real != "" && (full == root.real || strings.HasPrefix(full, withSep(root.real)) || strings.HasPrefix(root.real, withSep(full))) {
+		if root.real != "" && (within(full, root.real) || within(root.real, full)) {
 			return "", false
 		}
 	}
@@ -405,8 +410,7 @@ func (t *tree) forget(fsw *fsnotify.Watcher, logical string) {
 	if len(t.aliases) == 0 {
 		return
 	}
-	prefix := withSep(logical)
-	gone := func(link string) bool { return link == logical || strings.HasPrefix(link, prefix) }
+	gone := func(link string) bool { return within(link, logical) }
 	var targets []string
 	for target, links := range t.aliases {
 		if !slices.ContainsFunc(links, gone) {
