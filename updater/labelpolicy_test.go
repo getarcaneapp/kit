@@ -36,6 +36,14 @@ func TestDefaultLabelPolicy(t *testing.T) {
 	if got := policy.StopSignal(map[string]string{labels.LabelStopSignal: " sigint "}); got != "SIGINT" {
 		t.Fatalf("StopSignal() = %q, want SIGINT", got)
 	}
+	tagPolicy := policy.TagPolicy(map[string]string{
+		"COM.GETARCANEAPP.ARCANE.UPDATER.STRATEGY":    "tag",
+		"COM.GETARCANEAPP.ARCANE.UPDATER.CONSTRAINT":  "1.x",
+		"COM.GETARCANEAPP.ARCANE.UPDATER.TAG-PATTERN": "^v(.+)$",
+	})
+	if tagPolicy.Strategy != "tag" || tagPolicy.Constraint != "1.x" || tagPolicy.TagPattern != "^v(.+)$" {
+		t.Fatalf("TagPolicy(mixed-case) = %+v, want case-insensitive match", tagPolicy)
+	}
 }
 
 // A caller that overrides one behavior must keep the defaults for the rest;

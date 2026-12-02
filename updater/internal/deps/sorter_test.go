@@ -5,8 +5,6 @@ import (
 	"testing"
 
 	"github.com/moby/moby/api/types/container"
-
-	"kit.getarcane.app/updater/labels"
 )
 
 func TestContainerSorterOrdersDependenciesFirst(t *testing.T) {
@@ -58,7 +56,7 @@ func TestContainerSorterReportsCyclePath(t *testing.T) {
 func TestExtractContainerDepsStripsLeadingSlashes(t *testing.T) {
 	got := ExtractContainerDeps(t.Context(), nil, "web", container.Summary{ID: "web-id"}, container.InspectResponse{
 		Config: &container.Config{
-			Labels: map[string]string{labels.LabelDependsOn: " /db , /cache "},
+			Labels: map[string]string{"COM.GETARCANEAPP.ARCANE.DEPENDS-ON": " /db , /cache "},
 		},
 		HostConfig: &container.HostConfig{
 			Links:       []string{"/redis:redis"},

@@ -29,10 +29,13 @@ type (
 func DefaultLabelPolicy() LabelPolicy {
 	return LabelPolicy{
 		TagPolicyFunc: func(l map[string]string) types.Policy {
+			strategy, _ := labels.Lookup(l, labels.LabelUpdateStrategy)
+			constraint, _ := labels.Lookup(l, labels.LabelUpdateConstraint)
+			tagPattern, _ := labels.Lookup(l, labels.LabelUpdateTagPattern)
 			return types.Policy{
-				Strategy:   strings.TrimSpace(l[labels.LabelUpdateStrategy]),
-				Constraint: strings.TrimSpace(l[labels.LabelUpdateConstraint]),
-				TagPattern: strings.TrimSpace(l[labels.LabelUpdateTagPattern]),
+				Strategy:   strings.TrimSpace(strategy),
+				Constraint: strings.TrimSpace(constraint),
+				TagPattern: strings.TrimSpace(tagPattern),
 			}
 		},
 		IsUpdateDisabledFunc:   labels.IsUpdateDisabled,

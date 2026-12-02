@@ -69,7 +69,7 @@ func ExtractContainerDeps(ctx context.Context, logger *slog.Logger, name string,
 		linkName, _, _ := strings.Cut(link, ":")
 		links = append(links, strings.TrimPrefix(linkName, "/"))
 	}
-	deps, hasDeps := kit.FromPtr(inspect.Config).Labels[labels.LabelDependsOn]
+	deps, hasDeps := labels.Lookup(kit.FromPtr(inspect.Config).Labels, labels.LabelDependsOn)
 	var dependsOn []string
 	if hasDeps {
 		for _, dep := range kit.TrimNonEmpty(strings.Split(deps, ",")) {

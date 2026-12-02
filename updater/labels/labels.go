@@ -85,34 +85,29 @@ func IsArcaneAgentContainer(labels map[string]string) bool {
 
 // IsUpdateDisabled reports whether labels opt out of updates.
 func IsUpdateDisabled(labels map[string]string) bool {
-	value, ok := lookupLabel(labels, LabelUpdater)
+	value, ok := Lookup(labels, LabelUpdater)
 	enabled, recognized := kit.ParseBool(value)
 	return ok && recognized && !enabled
 }
 
 // IsSwarmTask reports whether labels identify a Docker Swarm task.
 func IsSwarmTask(labels map[string]string) bool {
-	serviceID, _ := lookupLabel(labels, LabelSwarmServiceID)
-	serviceName, _ := lookupLabel(labels, LabelSwarmServiceName)
+	serviceID, _ := Lookup(labels, LabelSwarmServiceID)
+	serviceName, _ := Lookup(labels, LabelSwarmServiceName)
 	return strings.TrimSpace(serviceID) != "" || strings.TrimSpace(serviceName) != ""
 }
 
 // StopSignal returns a custom stop signal from labels.
 func StopSignal(labels map[string]string) string {
-	value, ok := lookupLabel(labels, LabelStopSignal)
+	value, ok := Lookup(labels, LabelStopSignal)
 	if !ok {
 		return ""
 	}
 	return strings.TrimSpace(strings.ToUpper(value))
 }
 
-func hasTruthyLabel(labels map[string]string, target string) bool {
-	value, ok := lookupLabel(labels, target)
-	truthy, _ := kit.ParseBool(value)
-	return ok && truthy
-}
-
-func lookupLabel(labels map[string]string, target string) (string, bool) {
+// Lookup returns the value for target, checking an exact key match before falling back to a case-insensitive scan.
+func Lookup(labels map[string]string, target string) (string, bool) {
 	if value, ok := labels[target]; ok {
 		return value, true
 	}
@@ -122,4 +117,10 @@ func lookupLabel(labels map[string]string, target string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+func hasTruthyLabel(labels map[string]string, target string) bool {
+	value, ok := Lookup(labels, target)
+	truthy, _ := kit.ParseBool(value)
+	return ok && truthy
 }

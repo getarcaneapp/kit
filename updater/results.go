@@ -66,7 +66,8 @@ func labelsFromInspect(inspect container.InspectResponse) map[string]string {
 // withConfiguredImage returns inspect configured with the reference recorded in LabelConfiguredImage
 // when the updater ran the container from an image ID, so it keeps receiving updates.
 func withConfiguredImage(inspect container.InspectResponse) container.InspectResponse {
-	configured := strings.TrimSpace(kit.FromPtr(inspect.Config).Labels[labels.LabelConfiguredImage])
+	configured, _ := labels.Lookup(kit.FromPtr(inspect.Config).Labels, labels.LabelConfiguredImage)
+	configured = strings.TrimSpace(configured)
 	if !refs.IsImageIDLikeReference(kit.FromPtr(inspect.Config).Image) || configured == "" || refs.IsImageIDLikeReference(configured) {
 		return inspect
 	}
