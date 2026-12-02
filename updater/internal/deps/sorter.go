@@ -70,16 +70,26 @@ func ExtractContainerDeps(ctx context.Context, logger *slog.Logger, name string,
 		links = append(links, strings.TrimPrefix(linkName, "/"))
 	}
 	deps, hasDeps := kit.FromPtr(inspect.Config).Labels[labels.LabelDependsOn]
+	var dependsOn []string
+	if hasDeps {
+		for _, dep := range kit.TrimNonEmpty(strings.Split(deps, ",")) {
+			if trimmed := strings.TrimPrefix(dep, "/"); trimmed != "" {
+				dependsOn = append(dependsOn, trimmed)
+			}
+		}
+	}
+	var networkDeps []string
+	if kit.FromPtr(inspect.HostConfig).NetworkMode.IsContainer() {
+		if target := strings.TrimPrefix(strings.TrimSpace(kit.FromPtr(inspect.HostConfig).NetworkMode.ConnectedContainer()), "/"); target != "" {
+			networkDeps = []string{target}
+		}
+	}
 	c := ContainerWithDeps{
-		Container: cnt,
-		Name:      name,
-		Links:     links,
-		DependsOn: kit.Ternary(hasDeps, kit.TrimNonEmpty(strings.Split(deps, ",")), nil),
-		NetworkDeps: kit.Ternary(
-			kit.FromPtr(inspect.HostConfig).NetworkMode.IsContainer(),
-			[]string{kit.FromPtr(inspect.HostConfig).NetworkMode.ConnectedContainer()},
-			nil,
-		),
+		Container:   cnt,
+		Name:        name,
+		Links:       links,
+		DependsOn:   dependsOn,
+		NetworkDeps: networkDeps,
 	}
 
 	cmp.Or(logger, slog.Default()).DebugContext(ctx, "ExtractContainerDeps: extracted dependencies", "container", c.Name, "links", c.Links, "dependsOn", c.DependsOn, "networkDeps", c.NetworkDeps)

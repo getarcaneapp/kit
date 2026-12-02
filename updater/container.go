@@ -638,7 +638,7 @@ func pinNetworkContainer(inspect *container.InspectResponse, containers []contai
 	if !kit.FromPtr(inspect.HostConfig).NetworkMode.IsContainer() {
 		return
 	}
-	ref := inspect.HostConfig.NetworkMode.ConnectedContainer()
+	ref := strings.TrimPrefix(strings.TrimSpace(inspect.HostConfig.NetworkMode.ConnectedContainer()), "/")
 	if ref == "" || slices.ContainsFunc(containers, func(c container.Summary) bool { return containerSummaryName(c) == ref }) {
 		return
 	}
