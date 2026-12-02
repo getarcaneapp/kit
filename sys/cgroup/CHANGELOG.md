@@ -1,3 +1,9 @@
+## sys/cgroup/v0.3.6
+
+
+
+**Full Changelog**: https://github.com/getarcaneapp/kit/compare/sys/cgroup/v0.3.5...sys/cgroup/v0.3.6
+
 ## sys/cgroup/v0.3.5
 
 ### Bug fixes
