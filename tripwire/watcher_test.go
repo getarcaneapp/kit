@@ -1181,3 +1181,27 @@ func TestSiblingSymlinksInSameRootPreserveFallbackAndDepth(t *testing.T) {
 	rec.until(t, "removing the first-walked sibling link must keep the target watched",
 		hasKey(filepath.Join(root, "a", "docker-compose.yml")))
 }
+
+func TestNewSubdirInSharedSymlinkWatchedForShallowerRoot(t *testing.T) {
+	r1, r2 := t.TempDir(), t.TempDir()
+	target := mkdir(t, t.TempDir(), "shared")
+	symlink(t, target, filepath.Join(mkdir(t, r1, "x"), "l"))
+	symlink(t, target, filepath.Join(r2, "l"))
+
+	rec := &recorder[string]{batches: make(chan Batch[string], 64)}
+	start(t, Config[string]{
+		Roots:          []string{r1, r2},
+		Key:            rootRelKey,
+		OnBatch:        rec.onBatch,
+		Debounce:       fastDebounce,
+		MaxDepth:       2,
+		FollowSymlinks: true,
+	})
+
+	// Created after Start: depth 3 under r1 (> MaxDepth), depth 2 under r2 (<= MaxDepth).
+	newSub := mkdir(t, target, "newsub")
+	time.Sleep(100 * time.Millisecond)
+	write(t, newSub, "compose.yaml")
+	rec.until(t, "new subdirectory inside shared symlink should be watched for the shallower root",
+		hasKey(r2+"|"+filepath.Join("l", "newsub", "compose.yaml")))
+}

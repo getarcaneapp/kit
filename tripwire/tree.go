@@ -66,7 +66,7 @@ type (
 
 	// emitFunc receives the non-directory entries found while walking a newly
 	// created directory, so files written before the watch landed aren't lost.
-	emitFunc func(realPath, logical string)
+	emitFunc func(realPath string)
 )
 
 const (
@@ -214,11 +214,40 @@ func (t *tree) detach(fsw *fsnotify.Watcher, root rootDir) {
 	t.unwatch(fsw, root.path)
 }
 
+// shallowestLogical returns the logical path for realPath with the smallest
+// depth below its root (preferring earlier links on ties) and that depth.
+// Used by attach so a deeper link under an earlier root does not prevent a
+// shallower link from watching newly created subdirectories.
+func (t *tree) shallowestLogical(realPath, fallback string) (string, int) {
+	_, rel := t.locate(fallback)
+	best, bestDepth := fallback, depth(rel)
+	if len(t.aliases) == 0 || t.maxDepth == 0 {
+		return best, bestDepth
+	}
+	for dir := realPath; ; {
+		if links, ok := t.aliases[dir]; ok {
+			suffix := realPath[len(dir):]
+			for _, link := range links {
+				cand := link + suffix
+				_, r := t.locate(cand)
+				if d := depth(r); d > 0 && (bestDepth <= 0 || d < bestDepth) {
+					best, bestDepth = cand, d
+				}
+			}
+			return best, bestDepth
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return best, bestDepth
+		}
+		dir = parent
+	}
+}
+
 // attach subscribes a newly created directory (and everything below it) if it
 // is inside the depth limit. Entries already inside it are passed to emit.
 func (t *tree) attach(ctx context.Context, fsw *fsnotify.Watcher, realPath, logical string, emit emitFunc) {
-	_, rel := t.locate(logical)
-	d := depth(rel)
+	logical, d := t.shallowestLogical(realPath, logical)
 	if d <= 0 || (t.maxDepth > 0 && d > t.maxDepth) {
 		return
 	}
@@ -384,7 +413,7 @@ func (t *tree) child(parent frame, entry fs.DirEntry, leaf bool, emit emitFunc) 
 		}
 	}
 	if emit != nil {
-		emit(realPath, logical)
+		emit(realPath)
 	}
 	return frame{}, false
 }
