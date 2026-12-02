@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 
 	"kit.getarcane.app"
@@ -55,15 +56,15 @@ func (u dockerComposeProjectUpdater) UpdateServices(ctx context.Context, project
 		return errors.New("compose update requires at least one service")
 	}
 
-	args := []string{"compose", "-p", metadata.projectName}
+	args := []string{"compose", "--project-name=" + metadata.projectName}
 	if metadata.workingDir != "" {
-		args = append(args, "--project-directory", metadata.workingDir)
+		args = append(args, "--project-directory="+metadata.workingDir)
 	}
 	for _, configFile := range metadata.configFiles {
-		args = append(args, "-f", configFile)
+		args = append(args, "--file="+configFile)
 	}
 	for _, envFile := range metadata.envFiles {
-		args = append(args, "--env-file", envFile)
+		args = append(args, "--env-file="+envFile)
 	}
 	// Service names come from container labels; "--" keeps one starting with "-" from parsing as a flag.
 	args = append(args, "up", "-d", "--no-deps", "--force-recreate", "--")
@@ -109,7 +110,14 @@ func (u dockerComposeProjectUpdater) resolveProjectMetadata(ctx context.Context,
 	if len(containers.Items) == 0 {
 		return dockerComposeProjectMetadata{}, fmt.Errorf("compose project not found: %s", composeName)
 	}
-	labels := containers.Items[0].Labels
+	best := containers.Items[0]
+	bestScore := composeMetadataScore(best)
+	for _, cnt := range containers.Items[1:] {
+		if score := composeMetadataScore(cnt); score > bestScore {
+			best, bestScore = cnt, score
+		}
+	}
+	labels := best.Labels
 	return dockerComposeProjectMetadata{
 		projectName: composeName,
 		workingDir:  strings.TrimSpace(labels[compose.WorkingDirLabelKey]),
@@ -117,4 +125,18 @@ func (u dockerComposeProjectUpdater) resolveProjectMetadata(ctx context.Context,
 		envFiles:    kit.TrimNonEmpty(strings.Split(labels[compose.EnvironmentFileLabelKey], ",")),
 		dockerHost:  dockerClient.DaemonHost(),
 	}, nil
+}
+
+func composeMetadataScore(cnt container.Summary) int {
+	score := 0
+	if strings.TrimSpace(cnt.Labels[compose.ConfigFilesLabelKey]) != "" {
+		score += 4
+	}
+	if strings.TrimSpace(cnt.Labels[compose.WorkingDirLabelKey]) != "" {
+		score += 2
+	}
+	if cnt.State == container.StateRunning {
+		score++
+	}
+	return score
 }
