@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/moby/buildkit/frontend/dockerfile/parser"
@@ -55,18 +54,20 @@ func dockerfileRequiresDirectBuildkitSession(contents string) (bool, error) {
 	}
 
 	for _, node := range result.AST.Children {
-		buildkitFlags, ok := map[string][]string{
-			"run":  {"--mount", "--network", "--security"},
-			"copy": {"--link"},
-			"add":  {"--link"},
-		}[strings.ToLower(node.Value)]
-		if !ok {
-			continue
-		}
-		for _, flag := range node.Flags {
-			name, _, _ := strings.Cut(flag, "=")
-			if slices.Contains(buildkitFlags, name) {
-				return true, nil
+		switch strings.ToLower(node.Value) {
+		case "run":
+			for _, flag := range node.Flags {
+				name, _, _ := strings.Cut(flag, "=")
+				if name == "--mount" || name == "--network" || name == "--security" {
+					return true, nil
+				}
+			}
+		case "copy", "add":
+			for _, flag := range node.Flags {
+				name, _, _ := strings.Cut(flag, "=")
+				if name == "--link" {
+					return true, nil
+				}
 			}
 		}
 	}
