@@ -523,6 +523,51 @@ func (t *tree) forget(fsw *fsnotify.Watcher, logical string) {
 		targets = append(targets, target)
 	}
 	for _, target := range targets {
+		t.unwatchTarget(fsw, target)
+	}
+}
+
+// aliased reports whether path is equal to or below any remaining symlink
+// target in t.aliases.
+func (t *tree) aliased(path string) bool {
+	for dir := path; ; {
+		if _, ok := t.aliases[dir]; ok {
+			return true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		dir = parent
+	}
+}
+
+// unwatchTarget drops subscriptions under target that are no longer covered
+// by any remaining symlink alias.
+func (t *tree) unwatchTarget(fsw *fsnotify.Watcher, target string) {
+	if len(t.aliases) == 0 {
 		t.unwatch(fsw, target)
+		return
+	}
+	prefix := withSep(target)
+	from, _ := slices.BinarySearch(t.watched, prefix)
+	to := from
+	for to < len(t.watched) && strings.HasPrefix(t.watched[to], prefix) {
+		to++
+	}
+	if from < to {
+		kept := t.watched[from:from]
+		for _, w := range t.watched[from:to] {
+			if t.aliased(w) {
+				kept = append(kept, w)
+				continue
+			}
+			_ = fsw.Remove(w) // already gone is fine
+		}
+		t.watched = slices.Delete(t.watched, from+len(kept), to)
+	}
+	if i, found := slices.BinarySearch(t.watched, target); found && !t.aliased(target) {
+		_ = fsw.Remove(target) // already gone is fine
+		t.watched = slices.Delete(t.watched, i, i+1)
 	}
 }

@@ -1205,3 +1205,49 @@ func TestNewSubdirInSharedSymlinkWatchedForShallowerRoot(t *testing.T) {
 	rec.until(t, "new subdirectory inside shared symlink should be watched for the shallower root",
 		hasKey(r2+"|"+filepath.Join("l", "newsub", "compose.yaml")))
 }
+
+func TestOverlappingSymlinkTargetsSurviveRemoval(t *testing.T) {
+	tests := []struct {
+		name         string
+		removeParent bool
+	}{
+		{name: "remove parent link keeps child link watched", removeParent: true},
+		{name: "remove child link keeps parent link watched", removeParent: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r1, r2 := t.TempDir(), t.TempDir()
+			parent := mkdir(t, t.TempDir(), "shared")
+			child := mkdir(t, parent, "sub")
+			parentLink := filepath.Join(r1, "parent")
+			childLink := filepath.Join(r2, "child")
+			symlink(t, parent, parentLink)
+			symlink(t, child, childLink)
+
+			rec := &recorder[string]{batches: make(chan Batch[string], 64)}
+			start(t, Config[string]{
+				Roots:          []string{r1, r2},
+				Key:            composeKey,
+				OnBatch:        rec.onBatch,
+				Debounce:       fastDebounce,
+				FollowSymlinks: true,
+			})
+
+			var want string
+			if tt.removeParent {
+				if err := os.Remove(parentLink); err != nil {
+					t.Fatal(err)
+				}
+				want = filepath.Join(childLink, "compose.yaml")
+			} else {
+				if err := os.Remove(childLink); err != nil {
+					t.Fatal(err)
+				}
+				want = filepath.Join(parentLink, "sub", "compose.yaml")
+			}
+			time.Sleep(100 * time.Millisecond)
+			write(t, child, "compose.yaml")
+			rec.until(t, "surviving overlapping symlink must keep reporting events", hasKey(want))
+		})
+	}
+}
