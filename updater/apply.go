@@ -90,10 +90,14 @@ func (s *Service) ApplyPending(ctx context.Context, opts Options) (out *Result, 
 			NewImage:        plan.newRef,
 			Error:           message,
 		})
-		if status == StatusUpdated {
+		switch status {
+		case StatusUpdated:
 			for _, oldID := range plan.oldIDs {
 				oldIDToNewRef[oldID] = plan.newRef
 			}
+			oldRefToNewRef[plan.oldRef] = plan.newRef
+		case StatusUpToDate:
+			// The local tag already points at the latest image, but a running container may still hold an older ID.
 			oldRefToNewRef[plan.oldRef] = plan.newRef
 		}
 	}
