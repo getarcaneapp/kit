@@ -112,11 +112,15 @@ func (c *Checker) CheckImageNeedsUpdate(ctx context.Context, imageRef string) Ch
 	if err != nil {
 		return CheckResult{LocalDigest: localDigests[0], Error: err}
 	}
+	normalizedRemote, err := digest.Normalize(remoteDigest)
+	if err != nil {
+		return CheckResult{LocalDigest: localDigests[0], Error: err}
+	}
 
 	return CheckResult{
-		NeedsUpdate:   !slices.Contains(localDigests, remoteDigest),
+		NeedsUpdate:   !slices.Contains(localDigests, normalizedRemote),
 		LocalDigest:   localDigests[0],
-		RemoteDigest:  remoteDigest,
+		RemoteDigest:  normalizedRemote,
 		CheckedViaAPI: true,
 	}
 }

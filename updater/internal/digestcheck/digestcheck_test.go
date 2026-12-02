@@ -111,3 +111,31 @@ func TestCheckerCheckImageNeedsUpdateTreatsPlatformDigestMismatchAsUpdate(t *tes
 		t.Fatalf("CheckImageNeedsUpdate() NeedsUpdate = false, want documented mismatch behavior; result=%#v", got)
 	}
 }
+
+func TestCheckerCheckImageNeedsUpdateNormalizesRemoteDigest(t *testing.T) {
+	listDigest := ocidigest.FromString("manifest-list").String()
+	dockerClient := newDockerClientForImageInspect(t, "docker.io/library/app:1", []string{"docker.io/library/app@" + listDigest}, "sha256:platform-image")
+
+	got := NewChecker(CheckerConfig{
+		DockerClient:   dockerClient,
+		DigestResolver: fakeRemoteResolver{digest: "  " + listDigest + "\n"},
+	}).CheckImageNeedsUpdate(t.Context(), "docker.io/library/app:1")
+
+	if got.Error != nil {
+		t.Fatalf("CheckImageNeedsUpdate() error = %v, want nil", got.Error)
+	}
+	if got.NeedsUpdate {
+		t.Fatalf("CheckImageNeedsUpdate() NeedsUpdate = true, want false; result=%#v", got)
+	}
+	if got.RemoteDigest != listDigest {
+		t.Fatalf("CheckImageNeedsUpdate() RemoteDigest = %q, want %q", got.RemoteDigest, listDigest)
+	}
+
+	invalid := NewChecker(CheckerConfig{
+		DockerClient:   dockerClient,
+		DigestResolver: fakeRemoteResolver{digest: "not-a-digest"},
+	}).CheckImageNeedsUpdate(t.Context(), "docker.io/library/app:1")
+	if invalid.Error == nil || invalid.NeedsUpdate {
+		t.Fatalf("CheckImageNeedsUpdate(invalid) = %#v, want error and NeedsUpdate=false", invalid)
+	}
+}
