@@ -2,6 +2,7 @@ package updater
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -119,6 +120,16 @@ func TestDockerClientPreservesCachedClientOnCanceledContext(t *testing.T) {
 	}
 	if second != first {
 		t.Fatal("canceled context evicted and replaced the cached Docker client")
+	}
+}
+
+func TestDefaultPullerAndComposeUpdaterRejectNilDockerClient(t *testing.T) {
+	provider := &fakeDockerClientProvider{}
+	if err := NewImagePuller(provider).PullImage(t.Context(), "nginx:1", nil); !errors.Is(err, ErrDockerClientProviderRequired) {
+		t.Fatalf("PullImage() error = %v, want ErrDockerClientProviderRequired", err)
+	}
+	if _, err := NewDockerComposeProjectUpdater(provider).ProjectByComposeName(t.Context(), "stack"); !errors.Is(err, ErrDockerClientProviderRequired) {
+		t.Fatalf("ProjectByComposeName() error = %v, want ErrDockerClientProviderRequired", err)
 	}
 }
 

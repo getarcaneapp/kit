@@ -97,6 +97,9 @@ func (u dockerComposeProjectUpdater) resolveProjectMetadata(ctx context.Context,
 	if err != nil {
 		return dockerComposeProjectMetadata{}, fmt.Errorf("docker connect: %w", err)
 	}
+	if dockerClient == nil {
+		return dockerComposeProjectMetadata{}, ErrDockerClientProviderRequired
+	}
 
 	filters := make(client.Filters).Add("label", docker.ComposeProjectLabelKey+"="+composeName, compose.ServiceContainerFilter)
 	containers, err := dockerClient.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: filters})
