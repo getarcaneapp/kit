@@ -2,17 +2,18 @@ package updater
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
-	"sync/atomic"
-
-	"kit.getarcane.app"
+	"sync"
 )
 
 // Status returns a point-in-time updater status snapshot.
 func (s *Service) Status() Status {
-	containerIDs := append([]string{}, kit.FromPtr(s.updatingContainers.Load())...)
-	projectIDs := append([]string{}, kit.FromPtr(s.updatingProjects.Load())...)
+	s.statusMu.Lock()
+	containerIDs := append([]string{}, slices.Sorted(maps.Keys(s.updatingContainers))...)
+	projectIDs := append([]string{}, slices.Sorted(maps.Keys(s.updatingProjects))...)
+	s.statusMu.Unlock()
 	return Status{
 		UpdatingContainers: len(containerIDs),
 		UpdatingProjects:   len(projectIDs),
@@ -21,47 +22,43 @@ func (s *Service) Status() Status {
 	}
 }
 
-// BeginContainerUpdate claims a container for updating and returns the callback that releases it. It
+// BeginContainerUpdate claims a container for updating and returns an idempotent callback that releases it. It
 // returns ErrUpdateInProgress, with a no-op callback, while another update holds the same container.
 func (s *Service) BeginContainerUpdate(containerID string) (func(), error) {
 	containerID = strings.TrimSpace(containerID)
 	if containerID == "" {
 		return func() {}, nil
 	}
-	if !updateStatusSnapshot(&s.updatingContainers, containerID, true) {
+	s.statusMu.Lock()
+	if _, active := s.updatingContainers[containerID]; active {
+		s.statusMu.Unlock()
 		return func() {}, fmt.Errorf("%w: %s", ErrUpdateInProgress, containerID)
 	}
-	return func() { updateStatusSnapshot(&s.updatingContainers, containerID, false) }, nil
+	s.updatingContainers[containerID] = struct{}{}
+	s.statusMu.Unlock()
+	return sync.OnceFunc(func() {
+		s.statusMu.Lock()
+		delete(s.updatingContainers, containerID)
+		s.statusMu.Unlock()
+	}), nil
 }
 
-// BeginProjectUpdate marks a project as updating and returns a completion callback.
+// BeginProjectUpdate marks a project as updating and returns an idempotent completion callback.
 func (s *Service) BeginProjectUpdate(projectID string) func() {
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
 		return func() {}
 	}
-	updateStatusSnapshot(&s.updatingProjects, projectID, true)
-	return func() { updateStatusSnapshot(&s.updatingProjects, projectID, false) }
-}
-
-// updateStatusSnapshot adds or removes id in the sorted snapshot active points at, retrying lost CAS
-// races, and reports whether it changed the snapshot.
-func updateStatusSnapshot(active *atomic.Pointer[[]string], id string, add bool) bool {
-	for {
-		currentPtr := active.Load()
-		current := kit.FromPtr(currentPtr)
-		index, found := slices.BinarySearch(current, id)
-		if found == add {
-			return false
-		}
-		next := slices.Clone(current)
-		if add {
-			next = slices.Insert(next, index, id)
+	s.statusMu.Lock()
+	s.updatingProjects[projectID]++
+	s.statusMu.Unlock()
+	return sync.OnceFunc(func() {
+		s.statusMu.Lock()
+		if count := s.updatingProjects[projectID]; count <= 1 {
+			delete(s.updatingProjects, projectID)
 		} else {
-			next = slices.Delete(next, index, index+1)
+			s.updatingProjects[projectID] = count - 1
 		}
-		if active.CompareAndSwap(currentPtr, &next) {
-			return true
-		}
-	}
+		s.statusMu.Unlock()
+	})
 }

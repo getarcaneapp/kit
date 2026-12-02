@@ -5,7 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"sync/atomic"
+	"sync"
 
 	"github.com/moby/moby/api/types/container"
 
@@ -20,9 +20,10 @@ type (
 		logger *slog.Logger
 		// ownedDockerClient is the default provider New built, the only one Close may shut down.
 		ownedDockerClient  *DockerClient
-		updatingContainers atomic.Pointer[[]string]
-		updatingProjects   atomic.Pointer[[]string]
+		updatingContainers map[string]struct{}
+		updatingProjects   map[string]int
 		config             Config
+		statusMu           sync.Mutex
 	}
 
 	updatePlan struct {
@@ -71,11 +72,11 @@ func New(config Config) (*Service, error) {
 			SelfContainerID:        config.SelfContainerID,
 			OperationTimeout:       config.OperationTimeout,
 		},
-		logger:            logger,
-		ownedDockerClient: owned,
+		logger:             logger,
+		ownedDockerClient:  owned,
+		updatingContainers: map[string]struct{}{},
+		updatingProjects:   map[string]int{},
 	}
-	service.updatingContainers.Store(&[]string{})
-	service.updatingProjects.Store(&[]string{})
 	return service, nil
 }
 

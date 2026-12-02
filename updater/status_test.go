@@ -27,6 +27,45 @@ func TestStatusTracksContainers(t *testing.T) {
 	}
 }
 
+func TestBeginContainerUpdateDoubleReleaseDoesNotEvictNextClaim(t *testing.T) {
+	service := newServiceForTest(t, Config{})
+	releaseFirst, err := service.BeginContainerUpdate("abc")
+	if err != nil {
+		t.Fatalf("first BeginContainerUpdate() error = %v", err)
+	}
+	releaseFirst()
+
+	releaseSecond, err := service.BeginContainerUpdate("abc")
+	if err != nil {
+		t.Fatalf("second BeginContainerUpdate() error = %v", err)
+	}
+	defer releaseSecond()
+
+	releaseFirst()
+	if _, err = service.BeginContainerUpdate("abc"); !errors.Is(err, ErrUpdateInProgress) {
+		t.Fatalf("third BeginContainerUpdate() error = %v, want ErrUpdateInProgress after duplicate first release", err)
+	}
+}
+
+func TestBeginProjectUpdateRefcountsOverlappingUpdates(t *testing.T) {
+	service := newServiceForTest(t, Config{})
+	doneFirst := service.BeginProjectUpdate("stack")
+	doneSecond := service.BeginProjectUpdate("stack")
+
+	doneFirst()
+	doneFirst()
+	status := service.Status()
+	if status.UpdatingProjects != 1 || !slices.Equal(status.ProjectIDs, []string{"stack"}) {
+		t.Fatalf("Status() while second update still active = %#v", status)
+	}
+
+	doneSecond()
+	status = service.Status()
+	if status.UpdatingProjects != 0 || len(status.ProjectIDs) != 0 {
+		t.Fatalf("Status() after all project updates finished = %#v", status)
+	}
+}
+
 func TestBeginContainerUpdateClaimsEachContainerOnce(t *testing.T) {
 	service := newServiceForTest(t, Config{})
 	var claimed, attempted atomic.Int32
