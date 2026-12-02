@@ -1283,3 +1283,87 @@ func TestAtomicSymlinkReplacementDropsOldTarget(t *testing.T) {
 	write(t, v1, "docker-compose.yml")
 	rec.none(t, "old symlink target must not emit events after atomic replacement")
 }
+
+func TestExternalSymlinkCycleTerminates(t *testing.T) {
+	root := t.TempDir()
+	ext := t.TempDir()
+	dirA := mkdir(t, ext, "a")
+	dirB := mkdir(t, ext, "b")
+	symlink(t, dirA, filepath.Join(root, "link"))
+	symlink(t, dirB, filepath.Join(dirA, "toB"))
+	symlink(t, dirA, filepath.Join(dirB, "toA"))
+
+	rec := &recorder[string]{batches: make(chan Batch[string], 64)}
+	start(t, Config[string]{
+		Roots:          []string{root},
+		Key:            composeKey,
+		OnBatch:        rec.onBatch,
+		Debounce:       fastDebounce,
+		FollowSymlinks: true,
+	})
+
+	write(t, dirB, "compose.yaml")
+	rec.until(t, "changes inside an external symlink cycle should still be reported",
+		hasKey(filepath.Join(root, "link", "toB", "compose.yaml")))
+
+	// Adding a self-cycle at runtime must not re-alias or emit cyclic paths.
+	symlink(t, dirB, filepath.Join(dirB, "self"))
+	rec.none(t, "runtime cyclic symlink must not emit fake events")
+
+	write(t, dirA, "docker-compose.yml")
+	rec.until(t, "watcher should keep delivering after runtime cyclic symlink",
+		hasKey(filepath.Join(root, "link", "docker-compose.yml")))
+}
+
+func TestReopenRecoversClosedSubscription(t *testing.T) {
+	root := t.TempDir()
+	rec := &recorder[string]{batches: make(chan Batch[string], 64)}
+	w, err := New(Config[string]{
+		Roots:    []string{root},
+		Key:      composeKey,
+		OnBatch:  rec.onBatch,
+		Debounce: fastDebounce,
+		Backoff:  fastBackoff,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tr := newTree(w.roots, w.cfg)
+	fsw, err := fsnotify.NewBufferedWatcher(eventBuffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if addErr := w.addRoots(t.Context(), fsw, tr); addErr != nil {
+		_ = fsw.Close()
+		t.Fatal(addErr)
+	}
+
+	runCtx, cancel := context.WithCancel(t.Context())
+	w.cancel = cancel
+	w.started = true
+	go w.run(runCtx, fsw, tr)
+	w.delivery.Go(func() { w.deliver(runCtx) })
+	t.Cleanup(func() { stopWithin(t, w) })
+
+	// Closing the underlying watcher forces run() into reopen().
+	if closeErr := fsw.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	rec.until(t, "reopening a closed subscription should emit a resync batch", isResync)
+
+	if !rewriteUntil(t, rec, root, "reopened subscription should watch root again") {
+		write(t, root, "docker-compose.yml")
+		rec.until(t, "reopened subscription should deliver subsequent writes",
+			hasKey(filepath.Join(root, "docker-compose.yml")))
+	}
+
+	if !sleep(t.Context(), time.Millisecond) {
+		t.Error("sleep with live context returned false")
+	}
+	cancelled, stopCancel := context.WithCancel(t.Context())
+	stopCancel()
+	if sleep(cancelled, time.Hour) {
+		t.Error("sleep with cancelled context returned true")
+	}
+}
