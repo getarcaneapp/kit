@@ -1088,9 +1088,11 @@ func TestUpdateContainerSkipsDockerSocketProxy(t *testing.T) {
 	t.Cleanup(func() { _ = dockerClient.Close() })
 
 	puller := &fakePuller{}
+	recorder := &fakeRunRecorder{}
 	service := newServiceForTest(t, Config{
 		DockerClientProvider: &fakeDockerClientProvider{client: dockerClient},
 		ImagePuller:          puller,
+		RunRecorder:          recorder,
 	})
 	res, err := service.UpdateContainer(t.Context(), "proxy-id", Options{})
 	if err != nil {
@@ -1098,5 +1100,8 @@ func TestUpdateContainerSkipsDockerSocketProxy(t *testing.T) {
 	}
 	if res.Skipped != 1 || res.Updated != 0 || len(puller.pulled) != 0 {
 		t.Fatalf("UpdateContainer() = %+v, pulled=%v, want skipped without pull", res, puller.pulled)
+	}
+	if len(recorder.results) != 1 || recorder.results[0].ResourceID != "proxy-id" || recorder.results[0].Status != StatusSkipped {
+		t.Fatalf("RunRecorder results = %#v, want one skipped proxy result", recorder.results)
 	}
 }

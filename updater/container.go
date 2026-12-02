@@ -54,7 +54,7 @@ func (s *Service) UpdateContainer(ctx context.Context, containerID string, opts 
 	name := containerSummaryName(target)
 	endContainerUpdate, err := s.BeginContainerUpdate(target.ID)
 	if err != nil {
-		appendResult(out, containerResult(target.ID, name, StatusSkipped, err.Error()))
+		s.appendRecordedResult(ctx, out, containerResult(target.ID, name, StatusSkipped, err.Error()))
 		return out, nil
 	}
 	defer endContainerUpdate()
@@ -72,29 +72,29 @@ func (s *Service) UpdateContainer(ctx context.Context, containerID string, opts 
 		reason = "immutable image reference"
 	}
 	if reason != "" {
-		appendResult(out, containerResult(target.ID, name, StatusSkipped, reason))
+		s.appendRecordedResult(ctx, out, containerResult(target.ID, name, StatusSkipped, reason))
 		return out, nil
 	}
 	imageRef, _ := resolveContainerImageRef(ctx, dockerClient, target.Image, inspect)
 	normalizedRef := refs.NormalizeImageUpdateRef(imageRef)
 	if normalizedRef == "" {
-		appendResult(out, containerResult(target.ID, name, StatusSkipped, "unable to resolve a pullable image reference for container"))
+		s.appendRecordedResult(ctx, out, containerResult(target.ID, name, StatusSkipped, "unable to resolve a pullable image reference for container"))
 		return out, nil
 	}
 
 	selection, selectionErr := s.selectImageTag(ctx, "", inspect.Image, normalizedRef, s.config.LabelPolicy.TagPolicy(containerLabels))
 	if selectionErr != nil {
-		appendResult(out, containerResult(target.ID, name, StatusFailed, selectionErr.Error()))
+		s.appendRecordedResult(ctx, out, containerResult(target.ID, name, StatusFailed, selectionErr.Error()))
 		return out, nil
 	}
 	tagChanged := selection.UpdateAvailable && selection.UpdateType == string(UpdateTypeTag)
 	normalizedRef = selection.TargetRef
 	if _, preflightErr := s.preflightComposeImage(ctx, target.ID, inspect, normalizedRef, nil); preflightErr != nil {
-		appendResult(out, containerResult(target.ID, name, StatusFailed, preflightErr.Error()))
+		s.appendRecordedResult(ctx, out, containerResult(target.ID, name, StatusFailed, preflightErr.Error()))
 		return out, nil
 	}
 	if opts.DryRun {
-		appendResult(out, ResourceResult{
+		s.appendRecordedResult(ctx, out, ResourceResult{
 			ResourceID:      target.ID,
 			ResourceName:    name,
 			ResourceType:    ResourceTypeContainer,
@@ -107,18 +107,18 @@ func (s *Service) UpdateContainer(ctx context.Context, containerID string, opts 
 	}
 
 	if pullErr := s.config.ImagePuller.PullImage(ctx, normalizedRef, nil); pullErr != nil {
-		appendResult(out, containerResult(target.ID, name, StatusFailed, fmt.Sprintf("pull failed: %v", pullErr)))
+		s.appendRecordedResult(ctx, out, containerResult(target.ID, name, StatusFailed, fmt.Sprintf("pull failed: %v", pullErr)))
 		return out, nil
 	}
 
 	changed, compareErr := digestcheck.NewChecker(digestcheck.CheckerConfig{DockerClient: dockerClient, Logger: s.logger}).CompareWithPulled(ctx, inspect.Image, normalizedRef)
 	// Without a comparison nothing shows the container is stale, so only a forced digest update recreates it.
 	if compareErr != nil && (tagChanged || !opts.Force) {
-		appendResult(out, containerResult(target.ID, name, StatusFailed, compareErr.Error()))
+		s.appendRecordedResult(ctx, out, containerResult(target.ID, name, StatusFailed, compareErr.Error()))
 		return out, nil
 	}
 	if compareErr == nil && !changed && !opts.Force && !tagChanged {
-		appendResult(out, containerResult(target.ID, name, StatusSkipped, "image digest unchanged after pull"))
+		s.appendRecordedResult(ctx, out, containerResult(target.ID, name, StatusSkipped, "image digest unchanged after pull"))
 		s.clearPendingRecord(ctx, dockerClient, target.ID, normalizedRef)
 		return out, nil
 	}
@@ -131,10 +131,10 @@ func (s *Service) UpdateContainer(ctx context.Context, containerID string, opts 
 		return s.updateComposeOrStandalone(ctx, target, inspect, normalizedRef)
 	}()
 	if updateErr != nil {
-		appendResult(out, containerResult(target.ID, name, StatusFailed, updateErr.Error()))
+		s.appendRecordedResult(ctx, out, containerResult(target.ID, name, StatusFailed, updateErr.Error()))
 		return out, nil
 	}
-	appendResult(out, ResourceResult{
+	s.appendRecordedResult(ctx, out, ResourceResult{
 		ResourceID:      target.ID,
 		ResourceName:    name,
 		ResourceType:    ResourceTypeContainer,
