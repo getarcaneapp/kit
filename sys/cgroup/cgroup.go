@@ -70,104 +70,63 @@ var (
 	// cgroup v2: "0::/system.slice/docker-abc123.scope"
 	cgroupV2ContainerPattern = regexp.MustCompile(`docker-([a-f0-9]{64})\.scope`)
 
+	mountInfoContainerPrefixes = []string{
+		"/containers/",
+		"/overlay-containers/",
+		"/vfs-containers/",
+		"/btrfs-containers/",
+		"/zfs-containers/",
+	}
+
 	// IsDockerContainer reports whether the current process is running inside a
-	// Docker container (as opposed to an LXC container, a VM, or bare metal).
+	// Docker or Podman container (as opposed to an LXC container, a VM, or bare metal).
 	//
-	// The distinction matters for host resource stats: in Docker the cgroup
+	// The distinction matters for host resource stats: in Docker/Podman the cgroup
 	// limits (--cpus / --memory) are artificial constraints set by the operator
 	// and should NOT be used as the host resource totals shown in a dashboard.
 	// In LXC, by contrast, the cgroup limits represent the real hardware budget
 	// assigned to the container — gopsutil reads the host's /proc values which are
 	// higher, so the cgroup limits must be applied to show correct figures.
 	//
-	// Detection: Docker always creates /.dockerenv inside every container it
-	// starts.  LXC does not.  We fall back to a /proc/self/cgroup pattern check
-	// as a secondary signal.
+	// Detection: Docker creates /.dockerenv and Podman creates /run/.containerenv
+	// inside every container they start. LXC does not. We fall back to a
+	// /proc/self/cgroup pattern check as a secondary signal.
 	IsDockerContainer = sync.OnceValue(func() bool {
-		if _, err := os.Stat("/.dockerenv"); err == nil {
-			return true
+		for _, marker := range []string{"/.dockerenv", "/run/.containerenv"} {
+			if _, err := os.Stat(marker); err == nil {
+				return true
+			}
 		}
 		data, err := os.ReadFile("/proc/self/cgroup")
 		if err != nil {
 			return false
 		}
-		return cgroupV1ContainerPattern.Match(data) || cgroupV2ContainerPattern.Match(data)
+		return containerIDFromCgroup(string(data)) != ""
 	})
 
 	// CurrentContainerID detects the current container ID using multiple detection methods.
 	// It tries cgroup, mountinfo, and hostname in that order.
 	CurrentContainerID = sync.OnceValues(func() (string, error) {
 		// Try cgroup first (works on cgroup v1 and cgroupns=host mode)
-		if id, err := func() (string, error) {
-			// tries to extract container ID from /proc/self/cgroup
-			data, err := os.ReadFile("/proc/self/cgroup")
-			if err != nil {
-				return "", err
+		if data, err := os.ReadFile("/proc/self/cgroup"); err == nil {
+			if id := containerIDFromCgroup(string(data)); id != "" {
+				slog.DebugContext(context.Background(), "CurrentContainerID: found via cgroup", "containerId", id)
+				return id, nil
 			}
-
-			// Try cgroup v1 pattern
-			if matches := cgroupV1ContainerPattern.FindStringSubmatch(string(data)); len(matches) >= 2 {
-				return matches[1], nil
-			}
-
-			// Try cgroup v2 pattern
-			if matches := cgroupV2ContainerPattern.FindStringSubmatch(string(data)); len(matches) >= 2 {
-				return matches[1], nil
-			}
-
-			return "", errors.New("no container ID found in cgroup")
-		}(); err == nil {
-			slog.DebugContext(context.Background(), "CurrentContainerID: found via cgroup", "containerId", id)
-			return id, nil
 		}
 
 		// Try mountinfo (works when cgroup namespace is private)
-		if id, err := func() (string, error) {
-			// tries to extract container ID from /proc/self/mountinfo
-			// This works even when cgroup namespace is private (cgroupns=private)
-			data, err := os.ReadFile("/proc/self/mountinfo")
-			if err != nil {
-				return "", err
+		if data, err := os.ReadFile("/proc/self/mountinfo"); err == nil {
+			if id := containerIDFromMountInfo(string(data)); id != "" {
+				slog.DebugContext(context.Background(), "CurrentContainerID: found via mountinfo", "containerId", id)
+				return id, nil
 			}
-
-			for line := range strings.SplitSeq(string(data), "\n") {
-				// Look for Docker container paths in mountinfo
-				_, after, ok := strings.Cut(line, "/docker/containers/")
-				if id, _, _ := strings.Cut(after, "/"); ok && len(id) >= 12 {
-					return id[:min(len(id), 64)], nil
-				}
-			}
-
-			return "", errors.New("no container ID found in mountinfo")
-		}(); err == nil {
-			slog.DebugContext(context.Background(), "CurrentContainerID: found via mountinfo", "containerId", id)
-			return id, nil
 		}
 
 		// Try hostname (Docker often sets hostname to container ID)
-		if id, err := func() (string, error) {
-			// tries to use hostname as container ID
-			// Docker often sets the hostname to the container ID (12 or 64 hex chars)
-			hostname, err := os.Hostname()
-			if err != nil {
-				return "", err
-			}
-
-			// Docker often sets hostname to the short container ID (12 chars) or full ID (64 chars)
-			if len(hostname) == 12 || len(hostname) == 64 {
-				// Verify it looks like a hex string
-				for _, c := range hostname {
-					if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-						return "", errors.New("hostname doesn't match container ID pattern")
-					}
-				}
-				return hostname, nil
-			}
-
-			return "", errors.New("hostname doesn't match expected container ID length")
-		}(); err == nil {
-			slog.DebugContext(context.Background(), "CurrentContainerID: found via hostname", "containerId", id)
-			return id, nil
+		if hostname, err := os.Hostname(); err == nil && (len(hostname) == 12 || len(hostname) == 64) && isLowerHex(hostname) {
+			slog.DebugContext(context.Background(), "CurrentContainerID: found via hostname", "containerId", hostname)
+			return hostname, nil
 		}
 
 		return "", errors.New("no container ID found via cgroup, mountinfo, or hostname")
@@ -509,4 +468,86 @@ func parseARCStats(r io.Reader) uint64 {
 		return 0
 	}
 	return size - cMin
+}
+
+func containerIDFromCgroup(data string) string {
+	if matches := cgroupV1ContainerPattern.FindStringSubmatch(data); len(matches) >= 2 {
+		return matches[1]
+	}
+	if matches := cgroupV2ContainerPattern.FindStringSubmatch(data); len(matches) >= 2 {
+		return matches[1]
+	}
+
+	// Podman places containers in libpod-<64-hex>.scope (systemd) or libpod-<64-hex> (cgroupfs),
+	// while pods use libpod-pod-<64-hex>.slice and conmon uses libpod-conmon-<64-hex>.scope.
+	for line := range strings.SplitSeq(data, "\n") {
+		parts := strings.SplitN(strings.TrimSpace(line), ":", 3)
+		if len(parts) != 3 {
+			continue
+		}
+		for segment := range strings.SplitSeq(parts[2], "/") {
+			after, ok := strings.CutPrefix(segment, "libpod-")
+			if !ok {
+				continue
+			}
+			candidate := strings.TrimSuffix(after, ".scope")
+			if len(candidate) == 64 && isLowerHex(candidate) {
+				return candidate
+			}
+		}
+	}
+	return ""
+}
+
+func containerIDFromMountInfo(data string) string {
+	var fallback string
+	for line := range strings.SplitSeq(data, "\n") {
+		if _, after, ok := strings.Cut(line, "/docker/containers/"); ok {
+			if id, _, _ := strings.Cut(after, "/"); len(id) >= 12 {
+				return id[:min(len(id), 64)]
+			}
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 5 {
+			continue
+		}
+		id := containerIDFromMountRoot(fields[3])
+		if id == "" {
+			continue
+		}
+		// In Podman pods, /etc/hosts and /etc/resolv.conf can come from the infra
+		// container, while /run/.containerenv always belongs to this container.
+		if fields[4] == "/run/.containerenv" {
+			return id
+		}
+		fallback = cmp.Or(fallback, id)
+	}
+	return fallback
+}
+
+func containerIDFromMountRoot(root string) string {
+	// TrueNAS SCALE mounts Docker's data-root on its own ZFS dataset (/containers/<64-hex>/...),
+	// and Podman's containers/storage places runtime files under /<driver>-containers/<64-hex>/userdata/...
+	for _, prefix := range mountInfoContainerPrefixes {
+		if _, after, ok := strings.Cut(root, prefix); ok {
+			candidate, _, _ := strings.Cut(after, "/")
+			if len(candidate) == 64 && isLowerHex(candidate) {
+				return candidate
+			}
+		}
+	}
+	return ""
+}
+
+func isLowerHex(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }

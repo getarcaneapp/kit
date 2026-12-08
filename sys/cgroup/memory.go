@@ -29,6 +29,8 @@ func DockerHostRoot(containerID string) (string, error) {
 	parts := strings.Split(processPath, "/")
 	for i, part := range parts {
 		if part == "docker-"+containerID+".scope" ||
+			part == "libpod-"+containerID+".scope" ||
+			part == "libpod-"+containerID ||
 			(part == containerID && i > 0 && parts[i-1] == "docker") {
 			matched = true
 			break

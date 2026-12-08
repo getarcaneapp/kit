@@ -253,3 +253,35 @@ func TestResolveCgroupDir(t *testing.T) {
 		})
 	}
 }
+
+func TestContainerIDDetection(t *testing.T) {
+	const (
+		podID   = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		infraID = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+		fullID  = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	)
+
+	t.Run("cgroup parses docker and podman scopes while ignoring pod slice and conmon", func(t *testing.T) {
+		require.Equal(t, fullID, containerIDFromCgroup("12:memory:/docker/"+fullID+"\n"))
+		require.Equal(t, fullID, containerIDFromCgroup("0::/system.slice/docker-"+fullID+".scope\n"))
+		require.Equal(
+			t,
+			fullID,
+			containerIDFromCgroup("0::/user.slice/user-1000.slice/user@1000.service/user.slice/libpod-pod-"+podID+".slice/libpod-"+fullID+".scope/container\n"),
+		)
+		require.Equal(t, fullID, containerIDFromCgroup("0::/machine.slice/libpod-"+fullID+"\n"))
+		require.Empty(t, containerIDFromCgroup("0::/user.slice/libpod-conmon-"+fullID+".scope\n"))
+	})
+
+	t.Run("mountinfo parses docker, truenas, and podman preferring containerenv", func(t *testing.T) {
+		dockerMount := "900 880 0:120 /var/lib/docker/containers/" + fullID + "/resolv.conf /etc/resolv.conf rw,relatime - ext4 /dev/sda1 rw\n"
+		require.Equal(t, fullID, containerIDFromMountInfo(dockerMount))
+
+		trueNASMount := "900 880 0:120 /containers/" + fullID + "/resolv.conf /etc/resolv.conf rw,relatime - zfs pool/ix-apps/docker rw\n"
+		require.Equal(t, fullID, containerIDFromMountInfo(trueNASMount))
+
+		podmanMount := "1476 1446 0:34 /containers/storage/overlay-containers/" + infraID + "/userdata/resolv.conf /etc/resolv.conf rw,nosuid,nodev,relatime - tmpfs tmpfs rw\n" +
+			"1477 1446 0:34 /containers/storage/overlay-containers/" + fullID + "/userdata/.containerenv /run/.containerenv rw,nosuid,nodev,relatime - tmpfs tmpfs rw\n"
+		require.Equal(t, fullID, containerIDFromMountInfo(podmanMount))
+	})
+}
