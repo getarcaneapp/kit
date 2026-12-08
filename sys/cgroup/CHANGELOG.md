@@ -1,3 +1,13 @@
+## sys/cgroup/v0.4.0
+
+### New features
+
+* detect Podman and TrueNAS container IDs([b2b53b9](https://github.com/getarcaneapp/kit/commit/b2b53b9b140532cf04a57adb37ccba206fd63897) by @kmendell)
+
+
+
+**Full Changelog**: https://github.com/getarcaneapp/kit/compare/sys/cgroup/v0.3.6...sys/cgroup/v0.4.0
+
 ## sys/cgroup/v0.3.6
 
 
