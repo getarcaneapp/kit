@@ -120,6 +120,30 @@ func TestVolumeUsageCacheBehavior(t *testing.T) {
 		require.Equal(t, "fresh", fresh[0].Name)
 	})
 
+	t.Run("refresh outlives the caller deadline", func(t *testing.T) {
+		usageCache := NewVolumeUsageCache(VolumeUsageCacheConfig{})
+
+		release := make(chan struct{})
+		dockerClient := newVolumeUsageTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case <-release:
+				writeVolumeUsageResponse(t, w, "slow", 7)
+			case <-r.Context().Done():
+			}
+		})
+
+		callerCtx, callerCancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		defer callerCancel()
+		require.False(t, usageCache.GetStaleWhileRevalidate(callerCtx, dockerClient).IsPresent())
+
+		<-callerCtx.Done()
+		close(release)
+		require.Eventually(t, func() bool {
+			_, found := usageCache.cache.Peek(volumeUsageCacheKey(dockerClient))
+			return found
+		}, 2*time.Second, 10*time.Millisecond)
+	})
+
 	t.Run("isolates and invalidates by daemon host", func(t *testing.T) {
 		usageCache := NewVolumeUsageCache(VolumeUsageCacheConfig{})
 

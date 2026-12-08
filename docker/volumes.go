@@ -154,9 +154,9 @@ func (c *VolumeUsageCache) Invalidate(dockerClient *client.Client) {
 	c.cache.Delete(volumeUsageCacheKey(dockerClient))
 }
 
+// refreshContext bounds a refresh by RefreshTimeout only: the refresh is shared, so one caller's deadline must not end it.
 func (c *VolumeUsageCache) refreshContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	deadline, hasDeadline := ctx.Deadline()
-	return context.WithDeadline(context.WithoutCancel(ctx), kit.Ternary(hasDeadline, deadline, time.Now().Add(c.refreshTimeout)))
+	return context.WithTimeout(context.WithoutCancel(ctx), c.refreshTimeout)
 }
 
 func (c *VolumeUsageCache) load(refreshCtx context.Context, dockerClient *client.Client, key string) ([]volume.Volume, bool, error) {
