@@ -1,3 +1,13 @@
+## docker/v0.3.6
+
+### Bug fixes
+
+* stop caller deadlines from ending shared volume usage refreshes([45b7913](https://github.com/getarcaneapp/kit/commit/45b7913e07896b795a2d9373a76b70a41f0a8523) by @Kyle Mendell)
+
+
+
+**Full Changelog**: https://github.com/getarcaneapp/kit/compare/docker/v0.3.5...docker/v0.3.6
+
 ## docker/v0.3.5
 
 ### Bug fixes
