@@ -25,6 +25,8 @@ type (
 		pattern       *regexp.Regexp
 		constraint    *semver.Constraints
 		versionSubexp int
+		// partial accepts major or major.minor versions; candidates must then match the current tag's precision.
+		partial bool
 	}
 
 	rankedCandidate struct {
@@ -34,7 +36,8 @@ type (
 )
 
 // Resolve validates policy and picks its strategy: digest unless a constraint or tag pattern is set,
-// while auto follows stable complete semantic versions and uses digests for other tags.
+// while auto follows stable complete semantic versions and uses digests for other tags. Explicit tag
+// policies also accept partial versions such as 18.6.
 func Resolve(imageRef string, policy types.Policy) (types.Policy, error) {
 	strategy := strings.TrimSpace(policy.Strategy)
 	if refs.IsImmutableReference(imageRef) || strategy == "digest" {
@@ -121,7 +124,7 @@ func Select(current string, tags []string, policy types.Policy) (string, error) 
 	return selected, nil
 }
 
-// Version extracts and parses a tag's complete semantic version.
+// Version extracts and parses a tag's semantic version.
 func Version(tag string, policy types.Policy) (string, error) {
 	compiled, err := compile(policy)
 	if err != nil {
@@ -150,7 +153,10 @@ func compileAndParseCurrent(current string, policy types.Policy) (compiledPolicy
 }
 
 func compile(policy types.Policy) (compiledPolicy, error) {
-	compiled := compiledPolicy{versionSubexp: -1}
+	compiled := compiledPolicy{
+		versionSubexp: -1,
+		partial:       strings.TrimSpace(policy.Strategy) == "tag" || policy.Constraint != "" || policy.TagPattern != "",
+	}
 	if policy.TagPattern != "" {
 		pattern, err := regexp.Compile(`\A(?:` + policy.TagPattern + `)\z`)
 		if err != nil {
@@ -183,6 +189,9 @@ func (c compiledPolicy) eligible(tag string, current semver.Version) (semver.Ver
 	if err != nil || !version.GreaterThan(current) {
 		return semver.Version{}, false
 	}
+	if c.partial && precision(version) != precision(current) {
+		return semver.Version{}, false
+	}
 	if c.constraint != nil {
 		return version, c.constraint.Check(version)
 	}
@@ -203,9 +212,23 @@ func (c compiledPolicy) parse(tag string) (semver.Version, error) {
 			value = matches[c.versionSubexp]
 		}
 	}
+	if c.partial {
+		version, err := semver.Parse(value)
+		if err != nil {
+			return semver.Version{}, fmt.Errorf("tag must contain a semantic version: %w", err)
+		}
+		return version, nil
+	}
 	version, err := semver.ParseStrict(value)
 	if err != nil {
 		return semver.Version{}, fmt.Errorf("tag must contain a complete semantic version: %w", err)
 	}
 	return version, nil
+}
+
+// precision counts the version components written in the tag, so 18.6 is 2 and 18.6.1 is 3.
+func precision(version semver.Version) int {
+	core, _, _ := strings.Cut(strings.TrimPrefix(version.Original(), "v"), "-")
+	core, _, _ = strings.Cut(core, "+")
+	return strings.Count(core, ".") + 1
 }
