@@ -166,3 +166,18 @@ func TestCandidatesRanksDeduplicatesAndFormatsVersions(t *testing.T) {
 		t.Fatalf("candidates = %#v, want %#v", candidates, want)
 	}
 }
+
+func TestCandidatesKeepPartialPrecision(t *testing.T) {
+	t.Parallel()
+	currentVersion, candidates, err := tagpolicy.Candidates("18.6", []string{"18.7", "18", "18.7.1"}, types.Policy{Strategy: "tag"})
+	if err != nil {
+		t.Fatalf("Candidates() error = %v", err)
+	}
+	if currentVersion != "18.6" {
+		t.Fatalf("currentVersion = %q, want 18.6", currentVersion)
+	}
+	want := []tagpolicy.Candidate{{Tag: "18.7", Version: "18.7"}}
+	if !slices.Equal(candidates, want) {
+		t.Fatalf("candidates = %#v, want %#v", candidates, want)
+	}
+}

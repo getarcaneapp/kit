@@ -36,8 +36,8 @@ type (
 )
 
 // Resolve validates policy and picks its strategy: digest unless a constraint or tag pattern is set,
-// while auto follows stable complete semantic versions and uses digests for other tags. Explicit tag
-// policies also accept partial versions such as 18.6.
+// while auto follows stable complete semantic versions and uses digests for other tags. Strategy tag,
+// a constraint or a tag pattern also accept partial versions such as 18.6.
 func Resolve(imageRef string, policy types.Policy) (types.Policy, error) {
 	strategy := strings.TrimSpace(policy.Strategy)
 	if refs.IsImmutableReference(imageRef) || strategy == "digest" {
@@ -98,9 +98,9 @@ func Candidates(current string, tags []string, policy types.Policy) (string, []C
 	})
 	candidates := make([]Candidate, len(ranked))
 	for i, item := range ranked {
-		candidates[i] = Candidate{Tag: item.tag, Version: item.version.String()}
+		candidates[i] = Candidate{Tag: item.tag, Version: display(item.version)}
 	}
-	return currentVersion.String(), candidates, nil
+	return display(currentVersion), candidates, nil
 }
 
 // Select returns the highest eligible newer tag, or current when none qualifies.
@@ -134,7 +134,7 @@ func Version(tag string, policy types.Policy) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return version.String(), nil
+	return display(version), nil
 }
 
 func compileAndParseCurrent(current string, policy types.Policy) (compiledPolicy, semver.Version, error) {
@@ -231,4 +231,12 @@ func precision(version semver.Version) int {
 	core, _, _ := strings.Cut(strings.TrimPrefix(version.Original(), "v"), "-")
 	core, _, _ = strings.Cut(core, "+")
 	return strings.Count(core, ".") + 1
+}
+
+// display formats a version with the precision written in its tag, so 18.6 stays 18.6.
+func display(version semver.Version) string {
+	if p := precision(version); p < 3 {
+		return strings.Join(strings.SplitN(version.String(), ".", 3)[:p], ".")
+	}
+	return version.String()
 }
