@@ -1,3 +1,13 @@
+## acfs/v0.10.5
+
+### Bug fixes
+
+* update golang.org/x/sys to 0.51.0([0bb6b3c](https://github.com/getarcaneapp/kit/commit/0bb6b3ced9a13fe802939b09267cb0c2ca490555) by @kmendell)
+
+
+
+**Full Changelog**: https://github.com/getarcaneapp/kit/compare/acfs/v0.10.4...acfs/v0.10.5
+
 ## acfs/v0.10.4
 
 ### Other
