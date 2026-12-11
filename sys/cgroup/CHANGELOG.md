@@ -1,3 +1,13 @@
+## sys/cgroup/v0.4.1
+
+### Bug fixes
+
+* update indirect dependencies([cd862f1](https://github.com/getarcaneapp/kit/commit/cd862f118dc70bd4b1ccef9c3abea17183cfcd55) by @kmendell)
+
+
+
+**Full Changelog**: https://github.com/getarcaneapp/kit/compare/sys/cgroup/v0.4.0...sys/cgroup/v0.4.1
+
 ## sys/cgroup/v0.4.0
 
 ### New features
