@@ -1,3 +1,13 @@
+## kit/v0.8.1
+
+### Bug fixes
+
+* update golang.org/x/mod to 0.44.0 and x/text to 0.45.0([87787b1](https://github.com/getarcaneapp/kit/commit/87787b1c4416b4e3be023a44f681fcece42e8962) by @kmendell)
+
+
+
+**Full Changelog**: https://github.com/getarcaneapp/kit/compare/kit/v0.8.0...kit/v0.8.1
+
 ## kit/v0.8.0
 
 ### New features
