@@ -1,3 +1,13 @@
+## docker/convert/v0.4.6
+
+### Bug fixes
+
+* update indirect dependencies([48dc554](https://github.com/getarcaneapp/kit/commit/48dc55450833cd18943ebe83f7ff4a46a774271f) by @kmendell)
+
+
+
+**Full Changelog**: https://github.com/getarcaneapp/kit/compare/docker/convert/v0.4.5...docker/convert/v0.4.6
+
 ## docker/convert/v0.4.5
 
 ### Bug fixes
