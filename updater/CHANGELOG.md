@@ -1,3 +1,13 @@
+## updater/v0.14.5
+
+### Bug fixes
+
+* update docker/cli to 29.10.2 and moby api/client([34e8720](https://github.com/getarcaneapp/kit/commit/34e8720364838abb13a17fd1d66793bdfa6ae2a3) by @kmendell)
+
+
+
+**Full Changelog**: https://github.com/getarcaneapp/kit/compare/updater/v0.14.4...updater/v0.14.5
+
 ## updater/v0.14.4
 
 ### Bug fixes
