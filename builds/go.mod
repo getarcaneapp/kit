@@ -21,8 +21,8 @@ require (
 	github.com/opencontainers/image-spec v1.1.1
 	github.com/stretchr/testify v1.12.1
 	github.com/tonistiigi/fsutil v0.0.0-20261209151937-4358837182c7
-	kit.getarcane.app v0.8.0
-	kit.getarcane.app/docker v0.3.5
+	kit.getarcane.app v0.8.1
+	kit.getarcane.app/docker v0.3.7
 )
 
 require (

@@ -1,3 +1,13 @@
+## builds/v0.6.3
+
+### Bug fixes
+
+* update buildkit to 0.35.2, docker/cli to 29.10.2 and moby api/client([401d04b](https://github.com/getarcaneapp/kit/commit/401d04b0a9908d836d8d5861640c86a54ac18c84) by @kmendell)
+
+
+
+**Full Changelog**: https://github.com/getarcaneapp/kit/compare/builds/v0.6.2...builds/v0.6.3
+
 ## builds/v0.6.2
 
 ### Bug fixes
