@@ -27,15 +27,22 @@ update patch='false' all='false':
                 | .Require[]?
                 | select($all or .Indirect != true)
                 | select(.Path as $path | $local | index($path) | not)
-                | .Path')
+                | "\(.Path) \(.Version)"')
             dependencies=()
-            while IFS= read -r dependency; do
-                if [ -n "$dependency" ]; then
+            untagged=()
+            while read -r dependency current; do
+                if [[ "$current" =~ -[0-9]{14}-[0-9a-f]{12}$ ]]; then
+                    untagged+=("$dependency@$version")
+                elif [ -n "$dependency" ]; then
                     dependencies+=("$dependency@$version")
                 fi
             done <<<"$direct"
             if [ "${#dependencies[@]}" -gt 0 ]; then
                 go get "${dependencies[@]}"
+            fi
+            # Pseudo-versions go second: a tagged dependency may pin a commit off the default branch, which a joint go get rejects.
+            if [ "${#untagged[@]}" -gt 0 ]; then
+                go get "${untagged[@]}"
             fi
         )
     done
