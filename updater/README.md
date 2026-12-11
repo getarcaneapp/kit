@@ -176,7 +176,10 @@ strategy, or with `auto`, requests tag selection; invalid rules or an incompatib
 current tag return an error. Explicit `strategy: tag` always requires a valid tag policy.
 Without an explicit constraint, tag updates stay within the current major, or the current
 minor for `0.x`. An explicit constraint replaces that range. Version comparison
-uses complete semantic versions with an optional `v` prefix. Prereleases require
+uses semantic versions with an optional `v` prefix. With `strategy: tag`, a
+constraint or a tag pattern, a partial current version such as `18.6` (`postgres:18.6`) is accepted, and only
+candidates with the same number of components qualify, so `18.7` but not `18` or
+`18.7.1`. Prereleases require
 an explicit constraint that admits them, such as `>=3.1.2-0 <4.0.0`.
 
 Patterns match the entire tag. A named `version` capture extracts the semantic

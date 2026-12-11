@@ -5,7 +5,8 @@ import "context"
 
 type (
 	// Policy controls image updates. The zero policy follows the current tag's digest; a constraint or
-	// tag pattern, or strategy auto, selects tag updates for stable complete semantic versions.
+	// tag pattern, or strategy auto, selects tag updates for stable semantic versions;
+	// strategy tag, a constraint or a tag pattern also accept partial versions such as 18.6.
 	Policy struct {
 		Strategy   string `json:"strategy,omitempty"`
 		Constraint string `json:"constraint,omitempty"`

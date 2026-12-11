@@ -43,6 +43,15 @@ func TestSelect(t *testing.T) {
 		{name: "nonmatching current", current: "3.1.2", policy: types.Policy{TagPattern: `(?P<version>\d+\.\d+\.\d+)-alpine`}, wantError: true},
 		{name: "duplicate capture", current: "3.1.2", policy: types.Policy{TagPattern: `(?P<version>.*)(?P<version>.*)`}, wantError: true},
 		{name: "ignore unrelated tags", current: "3.1.2", tags: []string{"latest", "3.2", "3.1.3", "3.2.1-alpine"}, want: "3.1.3"},
+		{name: "two-part tag strategy", current: "18.6", tags: []string{"18.7", "18.10", "19.1"}, policy: types.Policy{Strategy: "tag"}, want: "18.10"},
+		{name: "two-part constraint", current: "18.6", tags: []string{"18.7", "19.1"}, policy: types.Policy{Constraint: ">=18"}, want: "19.1"},
+		{name: "two-part ignores other precisions", current: "18.6", tags: []string{"18", "19", "18.7.1", "18.7"}, policy: types.Policy{Constraint: ">=18"}, want: "18.7"},
+		{
+			name: "two-part variant capture", current: "18.1-alpine", tags: []string{"18.2-alpine", "18.3-bookworm", "18.2.1-alpine"},
+			policy: types.Policy{TagPattern: `(?P<version>\d+\.\d+)-alpine`}, want: "18.2-alpine",
+		},
+		{name: "major-only tag strategy", current: "18", tags: []string{"18.1", "19", "20"}, policy: types.Policy{Strategy: "tag", Constraint: ">=18"}, want: "20"},
+		{name: "three-part tag strategy ignores partial tags", current: "3.1.2", tags: []string{"3.2", "3.1.3"}, policy: types.Policy{Strategy: "tag"}, want: "3.1.3"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -94,6 +103,8 @@ func TestResolveAutomaticStrategy(t *testing.T) {
 		{name: "implicit latest", ref: "app", want: "digest"},
 		{name: "major channel", ref: "app:3", want: "digest"},
 		{name: "minor channel", ref: "app:3.1", want: "digest"},
+		{name: "auto minor channel", ref: "app:3.1", policy: types.Policy{Strategy: "auto"}, want: "digest"},
+		{name: "tag minor channel", ref: "app:18.6", policy: types.Policy{Strategy: "tag"}, want: "tag"},
 		{name: "variant", ref: "app:3.1.2-alpine", policy: types.Policy{Strategy: "auto"}, want: "digest"},
 		{name: "prerelease", ref: "app:3.1.2-rc.1", policy: types.Policy{Strategy: "auto"}, want: "digest"},
 		{name: "digest override", ref: "app:3.1.2", policy: types.Policy{Strategy: "digest"}, want: "digest"},
@@ -151,6 +162,21 @@ func TestCandidatesRanksDeduplicatesAndFormatsVersions(t *testing.T) {
 		{Tag: "v1.2.0", Version: "1.2.0"},
 		{Tag: "1.1.0", Version: "1.1.0"},
 	}
+	if !slices.Equal(candidates, want) {
+		t.Fatalf("candidates = %#v, want %#v", candidates, want)
+	}
+}
+
+func TestCandidatesKeepPartialPrecision(t *testing.T) {
+	t.Parallel()
+	currentVersion, candidates, err := tagpolicy.Candidates("18.6", []string{"18.7", "18", "18.7.1"}, types.Policy{Strategy: "tag"})
+	if err != nil {
+		t.Fatalf("Candidates() error = %v", err)
+	}
+	if currentVersion != "18.6" {
+		t.Fatalf("currentVersion = %q, want 18.6", currentVersion)
+	}
+	want := []tagpolicy.Candidate{{Tag: "18.7", Version: "18.7"}}
 	if !slices.Equal(candidates, want) {
 		t.Fatalf("candidates = %#v, want %#v", candidates, want)
 	}
