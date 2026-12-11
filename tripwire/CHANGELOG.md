@@ -1,3 +1,13 @@
+## tripwire/v0.2.4
+
+### Bug fixes
+
+* update indirect dependencies([95476be](https://github.com/getarcaneapp/kit/commit/95476be3f77b3d804c77c84680a0228b44a07f4f) by @kmendell)
+
+
+
+**Full Changelog**: https://github.com/getarcaneapp/kit/compare/tripwire/v0.2.3...tripwire/v0.2.4
+
 ## tripwire/v0.2.3
 
 ### Bug fixes
