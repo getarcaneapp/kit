@@ -1,3 +1,13 @@
+## updater/v0.14.6
+
+### Bug fixes
+
+* accept partial version tags with tag policies ([#35](https://github.com/getarcaneapp/kit/pull/35) by @Mczubi)
+
+
+
+**Full Changelog**: https://github.com/getarcaneapp/kit/compare/updater/v0.14.5...updater/v0.14.6
+
 ## updater/v0.14.5
 
 ### Bug fixes
