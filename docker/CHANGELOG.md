@@ -1,3 +1,13 @@
+## docker/v0.3.7
+
+### Bug fixes
+
+* update moby api to 1.57.1 and client to 0.6.4([6624e59](https://github.com/getarcaneapp/kit/commit/6624e590b3a7ac89bd65cc5614a364af3bdab7f6) by @kmendell)
+
+
+
+**Full Changelog**: https://github.com/getarcaneapp/kit/compare/docker/v0.3.6...docker/v0.3.7
+
 ## docker/v0.3.6
 
 ### Bug fixes
