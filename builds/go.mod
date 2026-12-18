@@ -13,7 +13,7 @@ require (
 	github.com/distribution/reference v0.6.0
 	github.com/docker/cli v29.10.2+incompatible
 	github.com/docker/go-units v0.5.0
-	github.com/go-openapi/testify/v2 v2.8.2
+	github.com/go-openapi/testify/v2 v2.9.0
 	github.com/moby/buildkit v0.35.2
 	github.com/moby/go-archive v0.3.3
 	github.com/moby/moby/api v1.57.1
