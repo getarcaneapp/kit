@@ -7,7 +7,7 @@ replace kit.getarcane.app => ../../kit
 require (
 	github.com/compose-spec/compose-go/v2 v2.18.0
 	github.com/docker/go-units v0.5.0
-	github.com/mattn/go-shellwords v1.0.17
+	github.com/mattn/go-shellwords v1.0.18
 	go.yaml.in/yaml/v4 v4.0.0
 	kit.getarcane.app v0.9.0
 )
