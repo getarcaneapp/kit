@@ -225,7 +225,7 @@ func TestTTYCancelUnblocksIdleReader(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	reader := &blockingReadCloser{readStarted: make(chan struct{}), closeCalled: make(chan struct{})}
-	defer reader.Close()
+	defer func() { _ = reader.Close() }()
 	done := make(chan error, 1)
 	go func() { done <- StreamContainerLogs(ctx, reader, make(chan string), LogOptions{TTY: true}) }()
 	<-reader.readStarted

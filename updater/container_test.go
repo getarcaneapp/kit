@@ -1121,7 +1121,18 @@ func TestAutoRemoveVolumeSafety(t *testing.T) {
 		{name: "named mount", mounts: []mobyMount.Mount{{Type: mobyMount.TypeVolume, Target: "/data", Source: "db"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			inspect := mobyContainer.InspectResponse{HostConfig: &mobyContainer.HostConfig{AutoRemove: true, Binds: tc.binds, Mounts: tc.mounts}, Mounts: []mobyContainer.MountPoint{{Type: mobyMount.TypeVolume, Destination: "/data", Name: "db"}}}
+			inspect := mobyContainer.InspectResponse{
+				HostConfig: &mobyContainer.HostConfig{
+					AutoRemove: true,
+					Binds:      tc.binds,
+					Mounts:     tc.mounts,
+				},
+				Mounts: []mobyContainer.MountPoint{{
+					Type:        mobyMount.TypeVolume,
+					Destination: "/data",
+					Name:        "db",
+				}},
+			}
 			if got := hasAnonymousVolume(inspect); got != tc.unsafe {
 				t.Fatalf("anonymous = %v", got)
 			}
