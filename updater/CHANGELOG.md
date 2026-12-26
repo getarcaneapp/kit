@@ -1,3 +1,14 @@
+## updater/v0.15.3
+
+### Bug fixes
+
+* bump dependencies([487641c](https://github.com/getarcaneapp/kit/commit/487641c9b7e94e71a1861acac8e176572caa5eb9) by @kmendell)
+* keep containers running when their original network is gone ([#41](https://github.com/getarcaneapp/kit/pull/41) by @kmendell)
+
+
+
+**Full Changelog**: https://github.com/getarcaneapp/kit/compare/updater/v0.15.2...updater/v0.15.3
+
 ## updater/v0.15.2
 
 ### Bug fixes
