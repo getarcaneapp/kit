@@ -1,3 +1,14 @@
+## builds/v0.7.3
+
+### Bug fixes
+
+* bump dependencies([3416fa4](https://github.com/getarcaneapp/kit/commit/3416fa4a59d303029687010d2247808cbcc75025) by @kmendell)
+* skip the BuildKit session on Podman ([#40](https://github.com/getarcaneapp/kit/pull/40) by @kmendell)
+
+
+
+**Full Changelog**: https://github.com/getarcaneapp/kit/compare/builds/v0.7.2...builds/v0.7.3
+
 ## builds/v0.7.2
 
 ### Bug fixes

@@ -22,7 +22,7 @@ require (
 	github.com/opencontainers/image-spec v1.1.1
 	github.com/tonistiigi/fsutil v0.0.0-20261211084129-5fbfb202d4e0
 	kit.getarcane.app v0.9.0
-	kit.getarcane.app/docker v0.4.2
+	kit.getarcane.app/docker v0.4.3
 )
 
 require (
