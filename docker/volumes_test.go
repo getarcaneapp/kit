@@ -203,7 +203,8 @@ func TestVolumeUsageSnapshotsDoNotShareMetadata(t *testing.T) {
 	usage := NewVolumeUsageCache(VolumeUsageCacheConfig{})
 	client := newVolumeUsageTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprint(w, `{"VolumeUsage":{"Items":[{"Name":"db","Labels":{"a":"orig"},"Options":{"b":"orig"},"UsageData":{"Size":10},"Status":{"items":[{"c":"orig"}]},"ClusterVolume":{"Info":{"VolumeContext":{"d":"orig"}}}}]}}`)
+		_, _ = fmt.Fprint(w, `{"VolumeUsage":{"Items":[{"Name":"db","Labels":{"a":"orig"},"Options":{"b":"orig"},"UsageData":{"Size":10},`+
+			`"Status":{"items":[{"c":"orig"}]},"ClusterVolume":{"Info":{"VolumeContext":{"d":"orig"}}}}]}}`)
 	})
 	first, err := usage.Get(t.Context(), client)
 	require.NoError(t, err)
