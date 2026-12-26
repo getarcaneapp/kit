@@ -1,3 +1,13 @@
+## docker/convert/v0.5.2
+
+### Bug fixes
+
+* bump dependencies([26c75eb](https://github.com/getarcaneapp/kit/commit/26c75eb759892dfbe90a0842771b1f2fed3ee4d2) by @kmendell)
+
+
+
+**Full Changelog**: https://github.com/getarcaneapp/kit/compare/docker/convert/v0.5.1...docker/convert/v0.5.2
+
 ## docker/convert/v0.5.1
 
 ### Bug fixes
