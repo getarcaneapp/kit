@@ -134,6 +134,8 @@ func (b *Service) buildLocal(
 			}
 			return b.buildWithDocker(ctx, req, fsInput, progressWriter)
 		}
+	} else if isPodman(ctx, dockerClient) {
+		return nil, &PodmanBuildKitRequiredError{}
 	}
 
 	bk, bkErr := mobyBuildkitClient.New(ctx, "", buildDocker.ClientOpts(dockerClient)...)

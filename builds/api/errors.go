@@ -44,6 +44,8 @@ type (
 	BuildTagsRequiredError struct{}
 
 	DockerBuildMultiPlatformUnsupportedError struct{}
+
+	PodmanBuildKitRequiredError struct{}
 )
 
 func (e *BuildKitImageExporterError) Error() string {
@@ -120,4 +122,8 @@ func (e *BuildTagsRequiredError) Error() string {
 
 func (e *DockerBuildMultiPlatformUnsupportedError) Error() string {
 	return "docker build fallback does not support multi-platform builds"
+}
+
+func (e *PodmanBuildKitRequiredError) Error() string {
+	return "this Dockerfile needs BuildKit, which Podman does not provide: remove the # syntax line and any RUN --mount, --network or --security and COPY/ADD --link flags, or build on a Docker engine"
 }
