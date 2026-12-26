@@ -18,6 +18,7 @@ import (
 	mobyImage "github.com/moby/moby/api/types/image"
 	mobyMount "github.com/moby/moby/api/types/mount"
 	mobyNetwork "github.com/moby/moby/api/types/network"
+	mobySystem "github.com/moby/moby/api/types/system"
 	mobyClient "github.com/moby/moby/client"
 
 	"kit.getarcane.app"
@@ -338,13 +339,14 @@ func (s *Service) createStartOrRollback(ctx context.Context, dockerClient *mobyC
 	}
 	s.removeFailedCreatedContainer(ctx, dockerClient, createdID, name)
 
-	if backupID != "" {
+	running := kit.FromPtr(inspect.State).Running || kit.FromPtr(inspect.State).Restarting
+	if backupID != "" && (!running || !s.networkModeMissing(ctx, dockerClient, inspect)) {
 		restoreCtx, cancelRestore := s.opCtx(ctx)
 		defer cancelRestore()
 		if _, renameErr := dockerClient.ContainerRename(restoreCtx, backupID, mobyClient.ContainerRenameOptions{NewName: strings.TrimPrefix(inspect.Name, "/")}); renameErr != nil {
 			return fmt.Errorf("%w; rollback failed: rename backup: %w", err, renameErr)
 		}
-		if kit.FromPtr(inspect.State).Running || kit.FromPtr(inspect.State).Restarting {
+		if running {
 			if _, startErr := dockerClient.ContainerStart(restoreCtx, backupID, mobyClient.ContainerStartOptions{}); startErr != nil {
 				return fmt.Errorf("%w; rollback failed: start backup: %w", err, startErr)
 			}
@@ -363,8 +365,16 @@ func (s *Service) createStartOrRollback(ctx context.Context, dockerClient *mobyC
 	rollbackID, rollbackErr := s.createAndStartStandaloneContainer(ctx, dockerClient, cnt, inspect, inspect.Image)
 	if rollbackErr != nil {
 		s.removeFailedCreatedContainer(ctx, dockerClient, rollbackID, name)
+		if backupID != "" {
+			renameCtx, cancelRename := s.opCtx(ctx)
+			defer cancelRename()
+			if _, renameErr := dockerClient.ContainerRename(renameCtx, backupID, mobyClient.ContainerRenameOptions{NewName: strings.TrimPrefix(inspect.Name, "/")}); renameErr != nil {
+				rollbackErr = fmt.Errorf("%w; rename backup: %w", rollbackErr, renameErr)
+			}
+		}
 		return fmt.Errorf("%w; rollback failed: %w", err, rollbackErr)
 	}
+	s.removeFailedCreatedContainer(ctx, dockerClient, backupID, name)
 	_ = s.recordEvent(ctx, "container_rollback", rollbackID, name, map[string]any{
 		"action":         "updater_rollback",
 		"oldContainerID": cnt.ID,
@@ -396,9 +406,26 @@ func hasAnonymousVolume(inspect mobyContainer.InspectResponse) bool {
 	})
 }
 
+func (s *Service) networkModeMissing(ctx context.Context, dockerClient *mobyClient.Client, inspect mobyContainer.InspectResponse) bool {
+	mode := kit.FromPtr(inspect.HostConfig).NetworkMode
+	if _, attached := kit.FromPtr(inspect.NetworkSettings).Networks[string(mode)]; attached || !mode.IsUserDefined() {
+		return false
+	}
+	opCtx, cancel := s.opCtx(ctx)
+	defer cancel()
+	if _, err := dockerClient.NetworkInspect(opCtx, string(mode), mobyClient.NetworkInspectOptions{}); !errdefs.IsNotFound(err) {
+		return false
+	}
+	version, err := dockerClient.ServerVersion(opCtx, mobyClient.ServerVersionOptions{})
+	return err == nil && compat.DetectEngineCompatibility(version, mobySystem.Info{}).Name != "podman"
+}
+
 func (s *Service) stopAndRenameStandaloneContainer(ctx context.Context, dockerClient *mobyClient.Client, cnt mobyContainer.Summary, inspect mobyContainer.InspectResponse) (string, error) {
 	if kit.FromPtr(inspect.HostConfig).AutoRemove && hasAnonymousVolume(inspect) {
 		return "", errors.New("refusing to stop auto-remove container with an anonymous volume")
+	}
+	if len(kit.FromPtr(inspect.NetworkSettings).Networks) == 0 && s.networkModeMissing(ctx, dockerClient, inspect) {
+		return "", fmt.Errorf("refusing to stop container without networks: its network %s no longer exists", inspect.HostConfig.NetworkMode)
 	}
 	name := containerSummaryName(cnt)
 	stopCtx, cancelStop := s.opCtx(ctx)
@@ -463,6 +490,9 @@ func (s *Service) createAndStartStandaloneContainer(
 	}
 	networkMode := kit.FromPtr(hostConfig).NetworkMode
 	if hostConfig != nil {
+		if s.networkModeMissing(ctx, dockerClient, inspect) {
+			hostConfig.NetworkMode = ""
+		}
 		// keep: hostConfig is the compat package's prepared copy; a full HostConfig literal reads worse
 		hostConfig.Binds, hostConfig.Mounts = pinVolumeMounts(hostConfig.Binds, hostConfig.Mounts, inspect.Mounts)
 	}
