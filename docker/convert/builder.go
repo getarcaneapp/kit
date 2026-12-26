@@ -278,29 +278,25 @@ func mountVolume(value string) (map[string]any, []Warning, error) {
 		case "target", "destination", "dst":
 			volume["target"] = val
 		case "readonly", "ro":
-			readOnly, err := enabled(key, val, hasValue)
-			if err != nil {
+			if volume["read_only"], err = enabled(key, val, hasValue); err != nil {
 				return nil, nil, err
 			}
-			volume["read_only"] = readOnly
 		case "consistency":
 			volume["consistency"] = val
 		case "bind-propagation":
 			ensureNestedMap(volume, "bind")["propagation"] = val
 		case "volume-nocopy":
-			nocopy, err := enabled(key, val, hasValue)
-			if err != nil {
+			if ensureNestedMap(volume, "volume")["nocopy"], err = enabled(key, val, hasValue); err != nil {
 				return nil, nil, err
 			}
-			ensureNestedMap(volume, "volume")["nocopy"] = nocopy
 		case "volume-subpath":
 			ensureNestedMap(volume, "volume")["subpath"] = val
 		case "tmpfs-size":
 			ensureNestedMap(volume, "tmpfs")["size"] = val
 		case "tmpfs-mode":
-			mode, err := strconv.ParseUint(val, 8, 32)
-			if err != nil {
-				return nil, nil, NewConversionError("invalid tmpfs-mode %q: %v", val, err)
+			mode, parseErr := strconv.ParseUint(val, 8, 32)
+			if parseErr != nil {
+				return nil, nil, NewConversionError("invalid tmpfs-mode %q: %v", val, parseErr)
 			}
 			ensureNestedMap(volume, "tmpfs")["mode"] = int64(mode)
 		default:

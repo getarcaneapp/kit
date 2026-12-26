@@ -106,7 +106,7 @@ func Parse(input string) ([]RunCommand, error) {
 	}
 
 	var statements [][]string
-	for len(normalized) > 0 {
+	for normalized != "" {
 		line, rest := cutLogicalLine(normalized)
 		parsed, err := splitLine(line)
 		if err != nil {
@@ -317,7 +317,9 @@ func parseFlag(token string, tokens []string, index int) (string, string, int, e
 			}
 			return "ignored", token + "=" + tokens[index+1], 1, nil
 		}
-		if !hasValue && index+2 < len(tokens) && !strings.HasPrefix(tokens[index+1], "-") && !slices.Contains([]string{"--publish-all", "--no-healthcheck", "--no-resolve-image", "--quiet", "--with-registry-auth", "--sig-proxy", "--use-api-socket"}, name) {
+		if !hasValue && index+2 < len(tokens) && !strings.HasPrefix(tokens[index+1], "-") && !slices.Contains([]string{
+			"--publish-all", "--no-healthcheck", "--no-resolve-image", "--quiet", "--with-registry-auth", "--sig-proxy", "--use-api-socket",
+		}, name) {
 			return "", "", 0, NewParseError("ambiguous value after unsupported flag %s", name)
 		}
 		return "ignored", token, 0, nil

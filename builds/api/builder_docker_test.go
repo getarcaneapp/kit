@@ -687,8 +687,14 @@ func TestPushDockerImages_FallsBackToDockerConfig(t *testing.T) {
 
 func TestDockerfileIgnoreTakesPrecedence(t *testing.T) {
 	dir := t.TempDir()
-	for name, data := range map[string]string{"build.Dockerfile": "FROM scratch\nCOPY app /app\n", ".dockerignore": "app\n", "build.Dockerfile.dockerignore": "omit\n", "app": "needed", "omit": "unneeded"} {
-		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(data), 0600))
+	for name, data := range map[string]string{
+		"build.Dockerfile":              "FROM scratch\nCOPY app /app\n",
+		".dockerignore":                 "app\n",
+		"build.Dockerfile.dockerignore": "omit\n",
+		"app":                           "needed",
+		"omit":                          "unneeded",
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600))
 	}
 	input, err := prepareDockerBuildInput(BuildRequest{ContextDir: dir, Dockerfile: "build.Dockerfile"})
 	require.NoError(t, err)
