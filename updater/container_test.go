@@ -1135,3 +1135,81 @@ func TestAutoRemoveVolumeSafety(t *testing.T) {
 		})
 	}
 }
+
+func TestUpdateStandaloneContainerWithRemovedNetwork(t *testing.T) {
+	for _, tc := range []struct {
+		networks map[string]*mobyNetwork.EndpointSettings
+		name     string
+		mode     string
+		engine   string
+		wantErr  string
+		want     []string
+		badImage bool
+	}{
+		{
+			name:     "attached elsewhere updates",
+			networks: map[string]*mobyNetwork.EndpointSettings{"keep": {}},
+			want:     []string{"stop:old-id", "rename:old-id", "create:app:2:", "start:new-id", "remove:old-id"},
+		},
+		{
+			name:     "attached elsewhere rolls back from the old image",
+			networks: map[string]*mobyNetwork.EndpointSettings{"keep": {}},
+			badImage: true,
+			want:     []string{"stop:old-id", "rename:old-id", "create:app:2:", "start:new-id", "remove:new-id", "create:sha256:old:", "start:new-id", "remove:old-id"},
+			wantErr:  "rollback succeeded",
+		},
+		{
+			name:    "no networks stays running",
+			wantErr: "refusing to stop",
+		},
+		{
+			name:   "podman pasta is not a removed network",
+			mode:   "pasta",
+			engine: "Podman Engine",
+			want:   []string{"stop:old-id", "rename:old-id", "create:app:2:pasta", "start:new-id", "remove:old-id"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var operations []string
+			client := newDockerClientForHandler(t, func(w http.ResponseWriter, r *http.Request) {
+				parts := strings.Split(strings.Trim(dockerAPIPath(r.URL.Path), "/"), "/")
+				switch {
+				case r.Method == http.MethodGet && (parts[0] == "version" || parts[0] == "info"):
+					writeDockerJSON(t, w, map[string]any{"Components": []map[string]any{{"Name": tc.engine}}})
+				case r.Method == http.MethodPost && parts[1] == "create":
+					var body mobyContainer.CreateRequest
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+						t.Errorf("decode create body: %v", err)
+					}
+					operations = append(operations, "create:"+body.Image+":"+string(body.HostConfig.NetworkMode))
+					writeDockerJSON(t, w, map[string]any{"Id": "new-id"})
+				case r.Method == http.MethodPost && parts[2] == "start" && tc.badImage && !slices.Contains(operations, "create:sha256:old:"):
+					operations = append(operations, "start:"+parts[1])
+					http.Error(w, "start failed", http.StatusInternalServerError)
+				case r.Method == http.MethodPost:
+					operations = append(operations, parts[2]+":"+parts[1])
+				case r.Method == http.MethodDelete:
+					operations = append(operations, "remove:"+parts[1])
+				default:
+					http.NotFound(w, r)
+				}
+			})
+			service := newServiceForTest(t, Config{DockerClientProvider: &fakeDockerClientProvider{client: client}})
+			err := service.updateComposeOrStandalone(t.Context(), mobyContainer.Summary{ID: "old-id", Names: []string{"/app"}}, mobyContainer.InspectResponse{
+				ID:              "old-id",
+				Name:            "/app",
+				Image:           "sha256:old",
+				State:           &mobyContainer.State{Running: true},
+				Config:          &mobyContainer.Config{Image: "app:1"},
+				HostConfig:      &mobyContainer.HostConfig{NetworkMode: mobyContainer.NetworkMode(cmp.Or(tc.mode, "lost"))},
+				NetworkSettings: &mobyContainer.NetworkSettings{Networks: tc.networks},
+			}, "app:2")
+			if (err == nil) != (tc.wantErr == "") || (err != nil && !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Fatalf("error = %v, want %q", err, tc.wantErr)
+			}
+			if !slices.Equal(operations, tc.want) {
+				t.Fatalf("operations = %v, want %v", operations, tc.want)
+			}
+		})
+	}
+}
