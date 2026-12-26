@@ -23,6 +23,7 @@ import (
 	mobyBuild "github.com/moby/moby/api/types/build"
 	mobyContainer "github.com/moby/moby/api/types/container"
 	mobyRegistry "github.com/moby/moby/api/types/registry"
+	mobySystem "github.com/moby/moby/api/types/system"
 	mobyClient "github.com/moby/moby/client"
 	"github.com/moby/patternmatcher"
 	"github.com/moby/patternmatcher/ignorefile"
@@ -31,6 +32,7 @@ import (
 	"kit.getarcane.app"
 	buildDocker "kit.getarcane.app/builds/pkg/docker"
 	"kit.getarcane.app/docker"
+	"kit.getarcane.app/docker/compat"
 )
 
 type (
@@ -258,6 +260,11 @@ func stageDockerfile(input buildFilesystemInput, dir string) (string, error) {
 	return name, nil
 }
 
+func isPodman(ctx context.Context, dockerClient *mobyClient.Client) bool {
+	version, err := dockerClient.ServerVersion(ctx, mobyClient.ServerVersionOptions{})
+	return err == nil && compat.DetectEngineCompatibility(version, mobySystem.Info{}).Name == "podman"
+}
+
 func (b *Service) performDockerBuild(
 	ctx context.Context,
 	dockerClient *mobyClient.Client,
@@ -265,28 +272,30 @@ func (b *Service) performDockerBuild(
 	buildOpts mobyClient.ImageBuildOptions,
 	progressWriter io.Writer,
 ) (digest string, retErr error) {
-	buildSession, err := session.NewSession(ctx, "")
-	if err != nil {
-		return "", err
-	}
-	buildSession.Allow(b.dockerAuthProvider())
-	// keep: buildOpts is a by-value copy; SessionID only known after session creation
-	buildOpts.SessionID = buildSession.ID()
-
-	sessionCtx, cancelSession := context.WithCancel(ctx)
-	sessionErrCh := make(chan error, 1)
-	go func() {
-		sessionErrCh <- buildSession.Run(sessionCtx, buildDocker.SessionDialer(dockerClient))
-	}()
-	defer func() {
-		cancelSession()
-		closeErr := buildSession.Close()
-		sessionErr := <-sessionErrCh
-		if errors.Is(sessionErr, context.Canceled) {
-			sessionErr = nil
+	if !isPodman(ctx, dockerClient) {
+		buildSession, err := session.NewSession(ctx, "")
+		if err != nil {
+			return "", err
 		}
-		retErr = errors.Join(retErr, closeErr, sessionErr)
-	}()
+		buildSession.Allow(b.dockerAuthProvider())
+		// keep: buildOpts is a by-value copy; SessionID only known after session creation
+		buildOpts.SessionID = buildSession.ID()
+
+		sessionCtx, cancelSession := context.WithCancel(ctx)
+		sessionErrCh := make(chan error, 1)
+		go func() {
+			sessionErrCh <- buildSession.Run(sessionCtx, buildDocker.SessionDialer(dockerClient))
+		}()
+		defer func() {
+			cancelSession()
+			closeErr := buildSession.Close()
+			sessionErr := <-sessionErrCh
+			if errors.Is(sessionErr, context.Canceled) {
+				sessionErr = nil
+			}
+			retErr = errors.Join(retErr, closeErr, sessionErr)
+		}()
+	}
 
 	resp, err := dockerClient.ImageBuild(ctx, buildContext, buildOpts)
 	if err != nil {

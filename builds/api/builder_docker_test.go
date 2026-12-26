@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -337,6 +338,82 @@ func TestPerformDockerBuild_SucceedsWhenBuildFinishesBeforeSessionDial(t *testin
 	)
 	require.NoError(t, err)
 	assert.Equal(t, "sha256:deadbeef", digest)
+}
+
+func TestBuildImage_PodmanBuildsWithoutSession(t *testing.T) {
+	testCases := []struct {
+		name       string
+		dockerfile string
+		buildBody  string
+		wantErr    string
+		wantBuild  bool
+	}{
+		{name: "success", dockerfile: "FROM alpine:3.20\n", buildBody: "{\"stream\":\"Successfully tagged app:test\\n\"}\n", wantBuild: true},
+		{name: "build failure", dockerfile: "FROM alpine:3.20\n", buildBody: "{\"errorDetail\":{\"message\":\"exit status 7\"},\"error\":\"exit status 7\"}\n", wantErr: "exit status 7", wantBuild: true},
+		{name: "needs BuildKit", dockerfile: "FROM alpine:3.20\nRUN --mount=type=cache,target=/c true\n", wantErr: "Podman does not provide"},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Setenv("DOCKER_CONFIG", t.TempDir())
+
+			var sessionCalls atomic.Int32
+			registryConfigCh := make(chan string, 1)
+			server := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/_ping"):
+					w.Header().Set("Builder-Version", "1")
+				case strings.HasSuffix(r.URL.Path, "/version"):
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, `{"Platform":{"Name":"linux/amd64/fedora-45"},"Components":[{"Name":"Podman Engine","Version":"6.2.1"}]}`)
+				case strings.HasSuffix(r.URL.Path, "/build"):
+					_, _ = io.Copy(io.Discard, r.Body)
+					registryConfigCh <- r.Header.Get("X-Registry-Config")
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, testCase.buildBody)
+				default:
+					if strings.HasSuffix(r.URL.Path, "/session") {
+						sessionCalls.Add(1)
+					}
+					http.NotFound(w, r)
+				}
+			}))
+			server.Start()
+
+			dockerClient, err := mobyClient.New(
+				mobyClient.WithHost("tcp://"+server.Listener.Addr().String()),
+				mobyClient.WithAPIVersion("1.44"),
+			)
+			require.NoError(t, err)
+			defer func() { _ = dockerClient.Close() }()
+
+			authConfigs := map[string]mobyRegistry.AuthConfig{"registry.example.com": {Username: "db-user", Password: "db-token"}}
+			service, err := NewService(Config{
+				SettingsProvider:     testSettingsProvider{},
+				DockerClientProvider: testDockerClientProvider{client: dockerClient},
+				RegistryAuthProvider: fakeRegistryAuthProvider{authConfigs: authConfigs},
+			})
+			require.NoError(t, err)
+
+			_, err = service.BuildImage(t.Context(), BuildRequest{
+				ContextDir:       t.TempDir(),
+				DockerfileInline: testCase.dockerfile,
+				Tags:             []string{"app:test"},
+			}, io.Discard, "")
+			if testCase.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, testCase.wantErr)
+			}
+			assert.Equal(t, int32(0), sessionCalls.Load())
+			require.Len(t, registryConfigCh, map[bool]int{true: 1}[testCase.wantBuild])
+			if testCase.wantBuild {
+				raw, decodeErr := base64.URLEncoding.DecodeString(<-registryConfigCh)
+				require.NoError(t, decodeErr)
+				assert.Contains(t, string(raw), "db-token")
+			}
+		})
+	}
 }
 
 func TestOpenDockerBuildContext_StagesInlineDockerfile(t *testing.T) {
