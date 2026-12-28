@@ -14,7 +14,9 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/containerd/errdefs"
 	mobyContainer "github.com/moby/moby/api/types/container"
 	mobyNetwork "github.com/moby/moby/api/types/network"
 	mobyClient "github.com/moby/moby/client"
@@ -29,7 +31,8 @@ type (
 )
 
 // WrapDockerAPIClientForInspectCompatibility wraps a client so create, inspect,
-// and list calls apply the daemon compatibility shims transparently.
+// and list calls apply the daemon compatibility shims transparently. Stopping or
+// removing a container that is already gone succeeds.
 func WrapDockerAPIClientForInspectCompatibility(apiClient mobyClient.APIClient) mobyClient.APIClient {
 	if _, ok := apiClient.(*compatibilityClient); ok {
 		return apiClient
@@ -43,6 +46,38 @@ func (c *compatibilityClient) ContainerCreate(ctx context.Context, options mobyC
 
 func (c *compatibilityClient) ContainerInspect(ctx context.Context, containerID string, options mobyClient.ContainerInspectOptions) (mobyClient.ContainerInspectResult, error) {
 	return ContainerInspectWithCompatibility(ctx, c.APIClient, containerID, options)
+}
+
+func (c *compatibilityClient) ContainerStop(ctx context.Context, containerID string, options mobyClient.ContainerStopOptions) (mobyClient.ContainerStopResult, error) {
+	result, err := c.APIClient.ContainerStop(ctx, containerID, options)
+	if errdefs.IsNotFound(err) || (err != nil && strings.Contains(err.Error(), "no such container")) {
+		return result, nil
+	}
+	return result, err
+}
+
+func (c *compatibilityClient) ContainerRemove(ctx context.Context, containerID string, options mobyClient.ContainerRemoveOptions) (mobyClient.ContainerRemoveResult, error) {
+	result, err := c.APIClient.ContainerRemove(ctx, containerID, options)
+	if errdefs.IsNotFound(err) {
+		return result, nil
+	}
+	if !errdefs.IsConflict(err) || !strings.Contains(err.Error(), "already in progress") {
+		return result, err
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	wait := c.ContainerWait(waitCtx, containerID, mobyClient.ContainerWaitOptions{Condition: mobyContainer.WaitConditionRemoved})
+	select {
+	case response := <-wait.Result:
+		if response.Error == nil {
+			return result, nil
+		}
+	case waitErr := <-wait.Error:
+		if errdefs.IsNotFound(waitErr) {
+			return result, nil
+		}
+	}
+	return result, err
 }
 
 func (c *compatibilityClient) NetworkInspect(ctx context.Context, networkID string, options mobyClient.NetworkInspectOptions) (mobyClient.NetworkInspectResult, error) {
