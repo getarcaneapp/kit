@@ -1,3 +1,13 @@
+## docker/v0.4.4
+
+### Bug fixes
+
+* count an already removed container as stopped and removed([ecf8bd9](https://github.com/getarcaneapp/kit/commit/ecf8bd9facd7b18068c5eaeca1a913bc76bc4279) by @Kyle Mendell)
+
+
+
+**Full Changelog**: https://github.com/getarcaneapp/kit/compare/docker/v0.4.3...docker/v0.4.4
+
 ## docker/v0.4.3
 
 ### Bug fixes
