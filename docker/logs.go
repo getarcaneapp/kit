@@ -82,17 +82,15 @@ func StreamMultiplexedLogs(ctx context.Context, logs io.ReadCloser, logsChan cha
 		done <- ReadLogLines(ctx, stderrReader, logsChan, "[STDERR] ")
 	}()
 
+	var readErr error
 	for range 2 {
-		select {
-		case <-ctx.Done():
+		if err := <-done; err != nil && !errors.Is(err, io.EOF) {
 			closeInputs()
-			return ctx.Err()
-		case err := <-done:
-			if err != nil && !errors.Is(err, io.EOF) {
-				closeInputs()
-				return err
-			}
+			readErr = cmp.Or(readErr, err)
 		}
+	}
+	if err := cmp.Or(ctx.Err(), readErr); err != nil {
+		return err
 	}
 	<-copyDone
 	return cmp.Or(ctx.Err(), copyErr)
