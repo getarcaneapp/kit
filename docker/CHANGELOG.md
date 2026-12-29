@@ -1,3 +1,13 @@
+## docker/v0.4.5
+
+### Bug fixes
+
+* stop a crash when a fast log stream is closed([4c302f5](https://github.com/getarcaneapp/kit/commit/4c302f5d139892e360ae81ce0e31889926ea1d1d) by @Kyle Mendell)
+
+
+
+**Full Changelog**: https://github.com/getarcaneapp/kit/compare/docker/v0.4.4...docker/v0.4.5
+
 ## docker/v0.4.4
 
 ### Bug fixes
